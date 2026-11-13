@@ -30,6 +30,7 @@ const SECTIONS: LegalSection[] = [
     bullets: [
       "Account information — the email address and password you use to register. Passwords are stored only as salted hashes by our authentication provider; we never see or store your plaintext password.",
       "Minecraft identity — the Minecraft username and UUID you link to your account (including Java accounts and Bedrock accounts connecting through GeyserMC), so we can deliver rewards in-game.",
+      "Gameplay on the Minecraft network — when you play, our server records your Minecraft username and UUID, playtime, gameplay statistics, and in-game economy activity, whether or not you have a website account. Leaderboards can show this publicly.",
       "Purchase information — the items you buy, order totals, and a payment confirmation token from our processor. Card numbers and full payment credentials are handled entirely by Stripe; RealFiction never receives or stores them.",
       "Store credit and gift cards — balances, redemptions, and related ledger entries tied to your account.",
       "Voting activity — the vote sites you use, vote timestamps, streaks, and rewards granted, as reported by the vote listing services.",
@@ -90,7 +91,7 @@ const SECTIONS: LegalSection[] = [
   {
     heading: "9. Children’s privacy",
     body: [
-      "RealFiction is intended only for people aged 18 and older. Do not create an account, link a Minecraft account, or make a purchase if you are under 18. We do not knowingly collect personal information from anyone under 18. If you believe someone under 18 has provided us personal information, contact us and we will delete it. If you are under the age of majority where you live, use the service and make purchases only with the involvement of a parent or guardian."
+      "RealFiction website accounts, Minecraft account linking, and purchases are only for people aged 18 and older. Do not create an account, link a Minecraft account, or make a purchase if you are under 18. We do not knowingly create accounts for, or accept purchases from, anyone under 18. Playing on the RealFiction Minecraft server does not require an account and is open to players aged 13 and older; when you play, the server records the gameplay information described in section 2. We do not knowingly collect personal information from children under 13. If you believe someone under 18 has created an account or made a purchase, or a child under 13 has played on the server, contact us and we will delete their information. If you are under the age of majority where you live, use the service and make purchases only with the involvement of a parent or guardian."
     ]
   },
   {

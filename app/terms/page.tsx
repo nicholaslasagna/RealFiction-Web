@@ -19,7 +19,7 @@ const SECTIONS: LegalSection[] = [
   {
     heading: "1. Accounts and eligibility",
     body: [
-      "You must be at least 18 years old to use RealFiction. If you are under the age of majority where you live, you may purchase only with the permission and involvement of a parent or guardian. You are responsible for activity under your account and for keeping your login credentials secure. Rewards are delivered to the Minecraft account you link, so keep your link accurate."
+      "You must be at least 18 years old to create a RealFiction account, link a Minecraft account, or make a purchase. You may play on the RealFiction Minecraft server without an account if you are at least 13 years old. If you are under the age of majority where you live, you may purchase only with the permission and involvement of a parent or guardian. You are responsible for activity under your account and for keeping your login credentials secure. Rewards are delivered to the Minecraft account you link, so keep your link accurate."
     ]
   },
   {
