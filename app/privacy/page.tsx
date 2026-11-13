@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     "How RealFiction collects, uses, stores, and protects your information across the website, store, and Minecraft network."
 }
 
-const UPDATED = "May 29, 2026"
+const UPDATED = "November 13, 2026"
 
 const INTRO = [
   "This Privacy Policy explains what information RealFiction (“RealFiction,” “we,” “us,” or “our”) collects when you visit realfiction.live, create an account, link a Minecraft account, vote, or make a purchase, and how we use and protect that information.",
@@ -90,7 +90,7 @@ const SECTIONS: LegalSection[] = [
   {
     heading: "9. Children’s privacy",
     body: [
-      "RealFiction is intended for players aged 13 and older. We do not knowingly collect personal information from children under 13. If you believe a child under 13 has provided us personal information, contact us and we will delete it. If you are under the age of majority where you live, use the service and make purchases only with the involvement of a parent or guardian."
+      "RealFiction is intended only for people aged 18 and older. Do not create an account, link a Minecraft account, or make a purchase if you are under 18. We do not knowingly collect personal information from anyone under 18. If you believe someone under 18 has provided us personal information, contact us and we will delete it. If you are under the age of majority where you live, use the service and make purchases only with the involvement of a parent or guardian."
     ]
   },
   {

@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     "The terms for using RealFiction, buying cosmetic items and supporter perks, gift cards, store credit, refunds, and chargebacks."
 }
 
-const UPDATED = "May 29, 2026"
+const UPDATED = "November 13, 2026"
 
 const INTRO = [
   "These Terms govern your use of the RealFiction website, web store, and Minecraft network, and your purchase of digital items from us. They include our Refund Policy. Please read them before making a purchase.",
@@ -19,7 +19,7 @@ const SECTIONS: LegalSection[] = [
   {
     heading: "1. Accounts and eligibility",
     body: [
-      "You must be at least 13 years old to use RealFiction. If you are under the age of majority where you live, you may purchase only with the permission and involvement of a parent or guardian. You are responsible for activity under your account and for keeping your login credentials secure. Rewards are delivered to the Minecraft account you link, so keep your link accurate."
+      "You must be at least 18 years old to use RealFiction. If you are under the age of majority where you live, you may purchase only with the permission and involvement of a parent or guardian. You are responsible for activity under your account and for keeping your login credentials secure. Rewards are delivered to the Minecraft account you link, so keep your link accurate."
     ]
   },
   {

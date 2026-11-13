@@ -1,12 +1,13 @@
 "use client"
 
 import Link from "next/link"
-import { ArrowLeft, Fingerprint, LockKeyhole, Mail, ShieldQuestion, UserRound } from "lucide-react"
+import { ArrowLeft, CalendarDays, Fingerprint, LockKeyhole, Mail, ShieldQuestion, UserRound } from "lucide-react"
 import { FormEvent, useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Turnstile } from "@/components/turnstile"
+import { isAtLeastMinimumAge, MINIMUM_AGE } from "@/lib/age"
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser"
 import { cn } from "@/lib/utils"
 
@@ -64,7 +65,15 @@ export function AccountAuthCard() {
     const email = String(form.get("email") ?? "").trim()
     const password = String(form.get("password") ?? "")
     const minecraftUsername = String(form.get("minecraftUsername") ?? "").trim()
+    const dateOfBirth = String(form.get("dateOfBirth") ?? "")
     const supabase = getSupabaseBrowserClient()
+
+    // Date of birth is only checked here; it is never sent or stored.
+    if (mode === "signup" && !isAtLeastMinimumAge(dateOfBirth)) {
+      setNotice({ kind: "error", text: `You must be at least ${MINIMUM_AGE} years old to create a RealFiction account.` })
+      setBusy(false)
+      return
+    }
 
     if (!supabase) {
       setNotice({ kind: "error", text: "Accounts are not available right now. Please try again later." })
@@ -283,6 +292,29 @@ export function AccountAuthCard() {
                     name="minecraftUsername"
                     placeholder="Optional for now"
                   />
+                </span>
+              </label>
+            ) : null}
+
+            {mode === "signup" ? (
+              <label className="grid gap-2 text-sm font-bold text-slate-100">
+                Date of birth
+                <span className="relative">
+                  <CalendarDays className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    autoComplete="bday"
+                    className="h-12 border-white/10 bg-white/[0.035] pl-10 [color-scheme:dark]"
+                    name="dateOfBirth"
+                    required
+                    type="date"
+                  />
+                </span>
+                <span className="text-xs font-normal text-muted-foreground">
+                  You must be {MINIMUM_AGE} or older. Your date of birth is only used for this check and is not stored. See our{" "}
+                  <Link className="underline hover:text-amber-100" href="/privacy">
+                    Privacy Policy
+                  </Link>
+                  .
                 </span>
               </label>
             ) : null}
