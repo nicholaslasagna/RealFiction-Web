@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import { readBoundedRequestText } from "@/lib/bounded-request-text"
+
 import {
   getRequestSecret,
   requireConfiguredSecret,
@@ -9,6 +11,10 @@ import {
 } from "@/lib/security"
 import { requirePluginAuth } from "@/lib/plugin-auth"
 import { getSupabaseServiceRoleClient } from "@/lib/supabase/service-role"
+
+// The signed JSON envelope has only a handful of small fields. Leave room
+// for JSON escaping and whitespace without buffering an unlimited body.
+const MAX_VOTE_BODY_BYTES = 16 * 1024
 
 const voteWebhookSchema = z.object({
   site: z.string().trim().min(2).max(80),
@@ -83,7 +89,16 @@ async function authorizeVoteRequest(request: Request, rawBody: string) {
 }
 
 export async function POST(request: Request) {
-  const rawBody = await request.text()
+  let rawBody: string | null
+  try {
+    rawBody = await readBoundedRequestText(request, MAX_VOTE_BODY_BYTES)
+  } catch {
+    return Response.json({ error: "Invalid vote payload." }, { status: 400 })
+  }
+
+  if (rawBody === null) {
+    return Response.json({ error: "Vote payload too large." }, { status: 413 })
+  }
   const auth = await authorizeVoteRequest(request, rawBody)
 
   if (!auth.ok) {
