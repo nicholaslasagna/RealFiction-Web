@@ -1,11 +1,14 @@
 import { z } from "zod"
 
+import { readBoundedRequestText } from "@/lib/bounded-request-text"
 import { notifyContactWebhook, type ContactNotifyResult } from "@/lib/contact-notify"
 import { safeJsonError, sha256Hex } from "@/lib/security"
 import { checkSameOrigin } from "@/lib/auth/same-origin"
 import { getAuthenticatedUser } from "@/lib/supabase/server"
 import { getSupabaseServiceRoleClient } from "@/lib/supabase/service-role"
 
+// Allow the full form, including UTF-8 or escaped JSON, without an unbounded read.
+const MAX_CONTACT_BODY_BYTES = 32 * 1024
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000
 const RATE_LIMIT_MAX = 5
 
@@ -43,7 +46,16 @@ export async function POST(request: Request) {
     return safeJsonError("Something in your request does not look right.", 403)
   }
 
-  const body = await request.json().catch(() => null)
+  let body: unknown = null
+  try {
+    const text = await readBoundedRequestText(request, MAX_CONTACT_BODY_BYTES)
+    if (text === null) {
+      return safeJsonError("This support request is too large. Please shorten your message and try again.", 413)
+    }
+    body = JSON.parse(text) as unknown
+  } catch {
+    // Use the existing generic form error for malformed or unreadable JSON.
+  }
   const parsed = contactSchema.safeParse(body)
 
   if (!parsed.success) {
