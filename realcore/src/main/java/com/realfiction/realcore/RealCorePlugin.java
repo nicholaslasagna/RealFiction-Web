@@ -19,6 +19,7 @@ import com.realfiction.realcore.economy.GameplayEconomySyncService;
 import com.realfiction.realcore.economy.GameplayEconomyTransactionBuffer;
 import com.realfiction.realcore.economy.GameplayEconomyWriterMetrics;
 import com.realfiction.realcore.economy.GameplaySyncLogger;
+import com.realfiction.realcore.economy.ParkourCredits;
 import com.realfiction.realcore.economy.VaultDeltaShadowService;
 import com.realfiction.realcore.linking.AccountLinkService;
 import com.realfiction.realcore.lobby.LobbyItemListener;
@@ -54,6 +55,8 @@ import org.bukkit.entity.Player;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.bukkit.command.PluginCommand;
@@ -68,7 +71,7 @@ public final class RealCorePlugin extends JavaPlugin {
   private RewardPoller rewardPoller;
   private LobbyManager lobbyManager;
   private CosmeticsManager cosmeticsManager;
-  private boolean servicesLoaded;
+  private volatile boolean servicesLoaded;
   private final String instanceId = UUID.randomUUID().toString();
   private final AtomicBoolean duplicateServerIdHandled = new AtomicBoolean(false);
   private ScheduledTaskHandle heartbeatTask;
@@ -77,6 +80,7 @@ public final class RealCorePlugin extends JavaPlugin {
   private BufferedNetworkStatWriter networkStatWriter;
   private EconomyMirrorService economyMirrorService;
   private EconomyService economyService;
+  private volatile ParkourCredits parkourCredits;
   private GameplayEconomyWriterMetrics gameplayEconomyWriterMetrics;
   private GameplaySyncLogger gameplaySyncLogger;
   private GameplayEconomyTransactionBuffer gameplayEconomyTransactionBuffer;
@@ -263,6 +267,9 @@ public final class RealCorePlugin extends JavaPlugin {
         getLogger().info("Network stat cache disabled (modules.stats or stats.enabled).");
       }
       economyService.start();
+      if (economyService.writerRunning()) {
+        parkourCredits = economyService.writer().trackParkourCredits(gameplayEconomySyncService.genericProducer());
+      }
       vaultDeltaShadowService = new VaultDeltaShadowService(this, realCoreConfig, economyService, scheduler, getLogger());
       vaultDeltaShadowService.start();
       economyReconciliationService = new EconomyReconciliationService(
@@ -366,6 +373,21 @@ public final class RealCorePlugin extends JavaPlugin {
 
   public EconomyMirrorService economyMirrorService() {
     return economyMirrorService;
+  }
+
+  /** JDK-only signature so RealParkour does not need to link against RealCore. */
+  public String parkourBackendId() {
+    // Preserve pending intents under the configured identity even when the
+    // operator has disabled writes. creditParkour still refuses such writes.
+    return servicesLoaded ? realCoreConfig.serverId() : "";
+  }
+
+  /** A true result means the website confirmed this exact credit in the ledger. */
+  public CompletionStage<Boolean> creditParkour(UUID playerId, String playerName, long amountMinor,
+                                               String reason, String eventId, String backendId) {
+    ParkourCredits bridge = parkourCredits;
+    return bridge == null ? CompletableFuture.completedFuture(false)
+        : bridge.credit(playerId, playerName, amountMinor, reason, eventId, backendId);
   }
 
   public EconomyService economyService() {
@@ -793,6 +815,7 @@ public final class RealCorePlugin extends JavaPlugin {
 
   private void stopServices(boolean closeScheduler) {
     servicesLoaded = false;
+    parkourCredits = null;
     if (economyProviderService != null) {
       economyProviderService.stop();
       economyProviderService = null;

@@ -5,12 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.Gson;
 import com.realfiction.realcore.api.PlatformApiClient;
+import com.realfiction.realcore.api.PlatformApiException;
+import com.realfiction.realcore.api.dto.EconomyTransactionsRequest;
+import com.realfiction.realcore.api.dto.EconomyTransactionsResponse;
 import com.realfiction.realcore.config.RealCoreConfig;
 import com.realfiction.realcore.scheduler.RealCoreScheduler;
 import com.realfiction.realcore.scheduler.ScheduledTaskHandle;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -143,6 +150,97 @@ final class GameplayCreditServiceTest {
     assertFalse(response.accepted());
     assertTrue(response.rejectionReason().contains("allowGameplayEarn")
         || response.rejectionReason().contains("gameplayEarn"));
+  }
+
+  @Test
+  void parkourAwaitsVerifiedPositionsEvenForRetries() throws InvalidConfigurationException {
+    AtomicReference<EconomyTransactionsRequest> first = new AtomicReference<>();
+    ParkourFixture fixture = parkourFixture(false, request -> {
+      if (first.compareAndSet(null, request)) {
+        return CompletableFuture.failedFuture(new PlatformApiException("retry", 503));
+      }
+      assertEquals(first.get().batchId, request.batchId);
+      var response = receipt(request, List.of(1));
+      response.duplicateBatch = true;
+      return CompletableFuture.completedFuture(response);
+    });
+    var missed = fixture.credits.credit(PLAYER, "Alex", 100, "time", "course_1", "lobby-1").toCompletableFuture();
+    var paid = fixture.credits.credit(PLAYER, ".Alex", 200, "time", "course_2", "lobby-1").toCompletableFuture();
+    assertFalse(paid.isDone());
+    fixture.economy.requestFlush();
+    assertFalse(paid.isDone());
+    assertEquals(PLAYER.toString(), first.get().transactions.get(1).minecraftUuid);
+    String bedrockPayload = new Gson().toJson(first.get().transactions.get(1));
+    assertFalse(bedrockPayload.contains("minecraftUsername"));
+    assertTrue(bedrockPayload.contains(PLAYER.toString()));
+    fixture.economy.requestFlush();
+    assertTrue(paid.isDone());
+    assertTrue(paid.join());
+    assertFalse(missed.join());
+    fixture.economy.stop();
+  }
+
+  @Test
+  void parkourRejectsAggregateOnlyResponsesAndWrongBatch() throws InvalidConfigurationException {
+    for (String mode : List.of("aggregate", "wrong-batch", "wrong-currency", "client-error")) {
+      ParkourFixture fixture = parkourFixture(false, request -> {
+        var response = receipt(request, List.of(0));
+        response.applied = 1;
+        switch (mode) {
+          case "aggregate" -> response.confirmedParkourIndices = null;
+          case "wrong-batch" -> response.batchId = "unrelated";
+          case "wrong-currency" -> response.currencyKey = "other";
+          case "client-error" -> { return CompletableFuture.failedFuture(new PlatformApiException("fail", 400)); }
+        }
+        return CompletableFuture.completedFuture(response);
+      });
+      var result = fixture.credits.credit(PLAYER, "Alex", 100, "time", "course_1", "lobby-1").toCompletableFuture();
+      fixture.economy.requestFlush();
+      assertTrue(result.isDone(), mode);
+      assertFalse(result.join(), mode);
+      fixture.economy.stop();
+    }
+  }
+
+  @Test
+  void parkourRejectsDryRunChangedBackendAndUnsettledShutdown() throws InvalidConfigurationException {
+    var dry = parkourFixture(true, ignored -> { throw new AssertionError("no transport expected"); });
+    assertFalse(dry.credits.credit(PLAYER, "Alex", 1, "test", "run", "lobby-1").toCompletableFuture().join());
+    assertEquals(0, dry.economy.writer().queuedTransactionCount());
+    dry.economy.stop();
+    var live = parkourFixture(false, ignored -> { throw new AssertionError("no transport expected"); });
+    assertFalse(live.credits.credit(PLAYER, "Alex", 1, "test", "run", "lobby-2").toCompletableFuture().join());
+    var pending = live.credits.credit(PLAYER, "Alex", 1, "test", "run", "lobby-1").toCompletableFuture();
+    assertFalse(live.credits.credit(PLAYER, "Alex", 1, "test", "run", "lobby-1").toCompletableFuture().join());
+    assertEquals(1, live.economy.writer().queuedTransactionCount());
+    live.economy.stop();
+    assertTrue(pending.isDone());
+    assertFalse(pending.join());
+  }
+
+  private static EconomyTransactionsResponse receipt(EconomyTransactionsRequest request, List<Integer> confirmed) {
+    var response = new EconomyTransactionsResponse();
+    response.ok = true;
+    response.batchId = request.batchId;
+    response.currencyKey = request.currencyKey;
+    response.submitted = request.transactions.size();
+    response.confirmedParkourIndices = confirmed;
+    return response;
+  }
+
+  private record ParkourFixture(ParkourCredits credits, EconomyService economy) {}
+
+  private static ParkourFixture parkourFixture(boolean dryRun, EconomyTransactionsTransport transport)
+      throws InvalidConfigurationException {
+    RealCoreConfig config = loadConfig("lobby-1", "lobby", lobbyYaml(dryRun, "lobby_parkour", 50_000, "lobby-1"));
+    Logger log = Logger.getLogger("test");
+    EconomyService economy = new EconomyService(config, new NoopScheduler(),
+        ignored -> CompletableFuture.failedFuture(new AssertionError("no balance reads expected")), transport, log);
+    economy.start();
+    var producer = new GenericGameplayEconomyProducerService(config,
+        new GameplayEconomyTransactionBuffer(config, economy, null, null, log),
+        new GameplayEconomyIdempotencyDedupCache(Duration.ofMinutes(5), 1000), null, null, log);
+    return new ParkourFixture(economy.writer().trackParkourCredits(producer), economy);
   }
 
   // --- fixtures ---

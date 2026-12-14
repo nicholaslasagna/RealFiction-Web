@@ -76,6 +76,13 @@ public final class BufferedEconomyTransactionWriter {
   private volatile String lastBatchStatus = "idle";
   private volatile int lastHttpStatus = 0;
   private ScheduledTaskHandle flushTask;
+  private volatile ParkourCredits parkourCredits;
+
+  public ParkourCredits trackParkourCredits(GenericGameplayEconomyProducerService producer) {
+    ParkourCredits bridge = new ParkourCredits(config, producer, logger);
+    parkourCredits = bridge;
+    return bridge;
+  }
 
   public BufferedEconomyTransactionWriter(
       RealCoreConfig config,
@@ -129,6 +136,11 @@ public final class BufferedEconomyTransactionWriter {
     if (flushTask != null) {
       flushTask.cancel();
       flushTask = null;
+    }
+    ParkourCredits bridge = parkourCredits;
+    parkourCredits = null;
+    if (bridge != null) {
+      bridge.close();
     }
     working.clear();
     workingCount.set(0);
@@ -250,6 +262,7 @@ public final class BufferedEconomyTransactionWriter {
       lastFailureAt.set(System.currentTimeMillis());
       lastFailureMessage = "serialization: " + safeMessage(error);
       lastBatchStatus = "serialization-failed";
+      settleParkour(batch, null);
       syncLogger.error("serialization failure batch=" + batch.batchId + ": " + lastFailureMessage);
       recordBatchGameplayFailures(batch.transactions.size(), true);
       flushRunning.set(false);
@@ -304,7 +317,16 @@ public final class BufferedEconomyTransactionWriter {
     onTransientError(batch, fromRetryDeque, root);
   }
 
+  // Transient failures keep their waiters while the original batch is retried.
+  private void settleParkour(PendingBatch batch, EconomyTransactionsResponse response) {
+    ParkourCredits bridge = parkourCredits;
+    if (bridge != null) {
+      bridge.settle(batch.batchId, batch.transactions, response);
+    }
+  }
+
   private void onBatchAccepted(PendingBatch batch, boolean fromRetryDeque, EconomyTransactionsResponse response) {
+    settleParkour(batch, response);
     if (fromRetryDeque) {
       removeFromPending(batch);
     }
@@ -339,6 +361,7 @@ public final class BufferedEconomyTransactionWriter {
     if (fromRetryDeque) {
       removeFromPending(batch);
     }
+    settleParkour(batch, null);
     droppedBatchCount.incrementAndGet();
     batchesFailed.incrementAndGet();
     lastFailureAt.set(System.currentTimeMillis());

@@ -9,6 +9,14 @@ import org.junit.jupiter.api.Test;
 
 final class MenuActionParserTest {
   @Test
+  void parkourPrefersConfiguredCommandAndFallsBackOnlyWhenMissing() {
+    assertEquals("ajparkour start", MenuAction.parkourCommand(true, true));
+    assertEquals("ajparkour start", MenuAction.parkourCommand(true, false));
+    assertEquals("realparkour menu", MenuAction.parkourCommand(false, true));
+    assertEquals("", MenuAction.parkourCommand(false, false));
+  }
+
+  @Test
   void parsesCloseInventory() {
     MenuAction action = MenuActionParser.parse("[CLOSE_INVENTORY]");
     assertEquals(MenuAction.Type.CLOSE_INVENTORY, action.type());

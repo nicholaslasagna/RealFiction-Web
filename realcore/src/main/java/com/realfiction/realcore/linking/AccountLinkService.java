@@ -5,9 +5,9 @@ import com.realfiction.realcore.api.PlatformApiClient;
 import com.realfiction.realcore.api.dto.LinkConfirmRequest;
 import com.realfiction.realcore.config.RealCoreConfig;
 import com.realfiction.realcore.scheduler.RealCoreScheduler;
-import java.util.Locale;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 
 public final class AccountLinkService {
   private final RealCorePlugin plugin;
@@ -29,15 +29,23 @@ public final class AccountLinkService {
     }
 
     String playerName = player.getName();
-    String playerUuid = player.getUniqueId().toString();
-    String cleanCode = code.trim().toUpperCase(Locale.ROOT);
-    LinkConfirmRequest request = new LinkConfirmRequest(
-        config.serverId(),
-        cleanCode,
-        playerUuid,
-        playerName,
-        config.linkPlatform()
-    );
+    LinkConfirmRequest request;
+    try {
+      Plugin floodgate = plugin.getServer().getPluginManager().getPlugin("floodgate");
+      if (floodgate != null && !floodgate.isEnabled()) {
+        throw new IllegalStateException("Floodgate is disabled");
+      }
+      // Use the installed plugin's own API, without bundling a second copy.
+      Class<?> api = floodgate == null ? null : floodgate.getClass().getClassLoader()
+          .loadClass("org.geysermc.floodgate.api.FloodgateApi");
+      request = LinkIdentity.request(config.serverId(), code, player.getUniqueId(), playerName, config.linkPlatform(), api);
+    } catch (ReflectiveOperationException | LinkageError | RuntimeException error) {
+      // A broken integration is different from a single-edition server. Do not
+      // confirm a link under the fallback edition when detection is unavailable.
+      plugin.getLogger().warning("Could not determine Minecraft edition for linking (" + error.getClass().getSimpleName() + ").");
+      scheduler.runForPlayer(player, () -> player.sendMessage(ChatColor.RED + "We could not verify your Minecraft edition. Please tell staff."));
+      return;
+    }
 
     apiClient.confirmLink(request).whenComplete((response, error) -> {
       if (error != null) {

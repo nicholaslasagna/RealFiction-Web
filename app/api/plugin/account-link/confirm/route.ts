@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { isMinecraftLinkIdentity } from "@/lib/minecraft-link-identity"
 import { confirmMinecraftAccountLink } from "@/lib/account-link-server"
 import { parsePluginJson, requirePluginAuth } from "@/lib/plugin-auth"
 import { safeJsonError } from "@/lib/security"
@@ -8,9 +9,9 @@ const confirmSchema = z.object({
   serverId: z.string().trim().min(2).max(80).optional(),
   verificationCode: z.string().trim().min(6).max(32),
   minecraftUuid: z.string().trim().min(32).max(36),
-  minecraftUsername: z.string().trim().min(3).max(16).regex(/^[A-Za-z0-9_]+$/),
+  minecraftUsername: z.string().trim().max(17),
   platform: z.enum(["java", "bedrock"]).default("java")
-})
+}).refine(isMinecraftLinkIdentity, { path: ["minecraftUsername"] })
 
 export async function POST(request: Request) {
   const rawBody = await request.text()

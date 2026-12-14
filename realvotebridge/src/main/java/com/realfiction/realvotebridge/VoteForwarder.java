@@ -1,19 +1,25 @@
 package com.realfiction.realvotebridge;
 
 import java.io.Closeable;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.SSLException;
 import org.slf4j.Logger;
 
 public final class VoteForwarder implements Closeable {
   private static final String VOTE_PATH = "/api/vote";
 
+  private static final int MAX_ATTEMPTS = 3;
   private final BridgeConfig config;
   private final Logger logger;
   private final HttpClient httpClient;
+  private volatile boolean closed;
 
   public VoteForwarder(BridgeConfig config, Logger logger) {
     this.config = config;
@@ -24,7 +30,15 @@ public final class VoteForwarder implements Closeable {
   }
 
   public CompletableFuture<Void> forward(VotePayload payload) {
-    String rawBody = payload.toJson();
+    // Freeze the event and token. Each HTTP attempt signs exactly those bytes
+    // with a new timestamp and nonce, even after a lost successful response.
+    return send(payload, payload.toJson(), 1);
+  }
+
+  private CompletableFuture<Void> send(VotePayload payload, String rawBody, int attempt) {
+    if (closed) {
+      return CompletableFuture.failedFuture(new IllegalStateException("Vote bridge is closed"));
+    }
     long timestamp = System.currentTimeMillis();
     String nonce = HmacSigner.nonce();
     String message = HmacSigner.signedMessage(config.serverId(), timestamp, nonce, "POST", VOTE_PATH, rawBody);
@@ -53,7 +67,32 @@ public final class VoteForwarder implements Closeable {
         .build();
 
     return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-        .thenAccept(response -> handleResponse(payload, response));
+        .<CompletableFuture<Void>>handle((response, error) -> {
+          if (!closed && attempt < MAX_ATTEMPTS && retryable(response == null ? 0 : response.statusCode(), error)) {
+            logger.warn("Transient vote failure: site={} attempt={}/{}; retrying",
+                payload.site(), attempt, MAX_ATTEMPTS);
+            return CompletableFuture.completedFuture(null).thenComposeAsync(
+                ignored -> send(payload, rawBody, attempt + 1),
+                CompletableFuture.delayedExecutor(attempt == 1 ? 1 : 3, TimeUnit.SECONDS)
+            );
+          }
+          if (error != null) {
+            return CompletableFuture.failedFuture(error);
+          }
+          handleResponse(payload, response);
+          return CompletableFuture.completedFuture(null);
+        }).thenCompose(result -> result);
+  }
+
+  static boolean retryable(int status, Throwable error) {
+    if (error != null) {
+      Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+      return cause instanceof IOException && !(cause instanceof SSLException);
+    }
+    return switch (status) {
+      case 408, 500, 502, 503, 504 -> true;
+      default -> false;
+    };
   }
 
   private void handleResponse(VotePayload payload, HttpResponse<String> response) {
@@ -85,6 +124,7 @@ public final class VoteForwarder implements Closeable {
 
   @Override
   public void close() {
-    // HttpClient owns no explicit close hook on Java 21.
+    closed = true;
+    httpClient.shutdownNow();
   }
 }

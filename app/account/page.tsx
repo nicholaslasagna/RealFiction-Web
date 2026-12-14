@@ -511,6 +511,7 @@ async function SignedInAccount() {
               minecraftUsername={verifiedLink?.minecraft_username}
               minecraftUuid={verifiedLink?.minecraft_uuid}
               pendingUsername={pendingLink?.minecraft_username}
+              pendingPlatform={pendingLink?.platform}
             />
 
             {/* Perks as a compact list. Six banner cards made the state — the

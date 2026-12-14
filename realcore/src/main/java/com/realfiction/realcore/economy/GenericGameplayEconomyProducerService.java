@@ -75,6 +75,10 @@ public final class GenericGameplayEconomyProducerService implements GameplayEcon
     eventsThisFlushWindow.set(0);
   }
 
+  void resetFlushWindow() {
+    eventsThisFlushWindow.set(0);
+  }
+
   @Override
   public boolean running() {
     return genericConfig.enabled();

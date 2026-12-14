@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { isMinecraftLinkIdentity, type MinecraftEdition } from "@/lib/minecraft-link-identity"
 import { cn } from "@/lib/utils"
 
 /**
@@ -45,6 +46,7 @@ type AccountLinkCardProps = {
   minecraftUsername?: string | null
   minecraftUuid?: string | null
   pendingUsername?: string | null
+  pendingPlatform?: string | null
 }
 
 type LinkStartResponse = {
@@ -152,11 +154,13 @@ export function AccountLinkCard({
   linked,
   minecraftUsername,
   minecraftUuid,
-  pendingUsername
+  pendingUsername,
+  pendingPlatform
 }: AccountLinkCardProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [minecraftName, setMinecraftName] = useState(pendingUsername ?? minecraftUsername ?? "")
+  const [platform, setPlatform] = useState<MinecraftEdition>(pendingPlatform === "bedrock" ? "bedrock" : "java")
   const [code, setCode] = useState<string | null>(null)
   const [command, setCommand] = useState<string | null>(null)
   const [expiresAt, setExpiresAt] = useState<string | null>(null)
@@ -217,6 +221,7 @@ export function AccountLinkCard({
       }
 
       setUnlinkConfirm(false)
+      resetCode()
       startTransition(() => router.refresh())
     } catch {
       setUnlinkMessage("We could not unlink right now. Try again in a moment.")
@@ -225,8 +230,23 @@ export function AccountLinkCard({
     }
   }
 
+  function resetCode() {
+    setCode(null)
+    setCommand(null)
+    setExpiresAt(null)
+    setMessage(null)
+    setCopied(false)
+  }
+
   async function startLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const identity = { minecraftUsername: minecraftName.trim(), platform }
+    if (!isMinecraftLinkIdentity(identity)) {
+      setMessage(platform === "bedrock"
+        ? "Use your exact in-game name, including any server prefix and underscores."
+        : "Enter a Java username with 3 to 16 letters, numbers or underscores.")
+      return
+    }
     setBusy(true)
     setMessage(null)
     setCopied(false)
@@ -235,7 +255,7 @@ export function AccountLinkCard({
       const response = await fetch("/api/account/link/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ minecraftUsername: minecraftName, platform: "java" })
+        body: JSON.stringify(identity)
       })
       const data = (await response.json()) as LinkStartResponse
       const linkRequest = data.linkRequest
@@ -346,12 +366,47 @@ export function AccountLinkCard({
       </div>
 
       <form className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={startLink}>
+        <fieldset className="sm:col-span-2" disabled={busy}>
+          <legend className="mb-2 text-sm font-semibold text-slate-200">Minecraft edition</legend>
+          <div className="flex gap-5">
+            {(["java", "bedrock"] as const).map((edition) => (
+              <label key={edition} className="flex cursor-pointer items-center gap-2 text-sm text-white">
+                <input
+                  type="radio"
+                  className="h-4 w-4 accent-amber-300"
+                  name="minecraft-edition"
+                  value={edition}
+                  checked={platform === edition}
+                  onChange={() => {
+                    resetCode()
+                    setPlatform(edition)
+                  }}
+                />
+                {edition === "java" ? "Java" : "Bedrock"}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {platform === "bedrock" ? (
+          <p id="bedrock-name-help" className="text-sm text-muted-foreground sm:col-span-2">
+            Enter your name exactly as it appears in the server player list.
+            Include the prefix and any underscores, as in <code>.Alex_42</code>.
+          </p>
+        ) : null}
         <Input
+          aria-label="Minecraft username"
+          aria-describedby={platform === "bedrock" ? "bedrock-name-help" : undefined}
+          autoCapitalize="none"
           autoComplete="username"
+          autoCorrect="off"
           className="h-12 border-white/10 bg-white/[0.035]"
-          maxLength={16}
-          minLength={3}
-          onChange={(event) => setMinecraftName(event.target.value)}
+          disabled={busy}
+          maxLength={platform === "bedrock" ? 17 : 16}
+          minLength={platform === "bedrock" ? 1 : 3}
+          onChange={(event) => {
+            resetCode()
+            setMinecraftName(event.target.value)
+          }}
           placeholder="Minecraft username"
           required
           value={minecraftName}

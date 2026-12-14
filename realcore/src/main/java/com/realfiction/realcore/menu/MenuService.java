@@ -96,7 +96,24 @@ public final class MenuService {
       case CONSOLE_COMMAND -> dispatchConsole(apply(player, action.value()));
       case PLAYER_COMMAND -> {
         String command = apply(player, action.value());
-        scheduler.runForPlayer(player, () -> player.performCommand(command));
+        scheduler.runForPlayer(player, () -> {
+          if (!"ajparkour start".equalsIgnoreCase(command)) {
+            player.performCommand(command);
+            return;
+          }
+          // Keep the configured command whenever its current owner is available.
+          var legacy = Bukkit.getPluginCommand("ajparkour");
+          var replacement = Bukkit.getPluginCommand("realparkour");
+          String target = MenuAction.parkourCommand(
+              legacy != null && legacy.getPlugin().isEnabled(),
+              replacement != null && replacement.getPlugin().isEnabled()
+                  && "RealParkour".equalsIgnoreCase(replacement.getPlugin().getName()));
+          if (target.isEmpty()) {
+            player.sendMessage(ChatColor.YELLOW + "Parkour is currently unavailable.");
+          } else {
+            player.performCommand(target);
+          }
+        });
       }
       case PROXY -> proxyService.connect(player, action.value());
     }

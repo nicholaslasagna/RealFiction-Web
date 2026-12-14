@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { register } from "node:module"
 import { mock, test } from "node:test"
 
@@ -7,6 +8,17 @@ mock.module("server-only", { namedExports: {}, defaultExport: {} })
 
 let authenticatedBody: string | undefined
 let lookups = 0
+const site = { id: "df2b98a8-9a27-4eae-b130-0448e5ce11bc", slug: "planetminecraft" }
+const committed = {
+  accepted: true,
+  voteId: "2677274e-e097-4fc3-8a18-d244637bb705",
+  rewardQueued: true,
+  milestoneQueued: true,
+  streak: { current: 5, longest: 5, monthly: 5 }
+}
+const calls: { name: string, args: Record<string, unknown> }[] = []
+let transaction: { data: unknown, error: { code: string, message: string } | null }
+
 mock.module("@/lib/plugin-auth", {
   namedExports: {
     requirePluginAuth: async (_request: Request, rawBody: string, scope: string) => {
@@ -19,12 +31,21 @@ mock.module("@/lib/plugin-auth", {
 mock.module("@/lib/supabase/service-role", {
   namedExports: {
     getSupabaseServiceRoleClient: () => ({
-      from: () => {
+      rpc: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args })
+        return transaction
+      },
+      from: (table: string) => {
+        assert.equal(table, "vote_sites", "only a site lookup belongs outside the transaction")
+        let matches = false
         lookups++
         const query = {
           select: () => query,
-          eq: () => query,
-          maybeSingle: async () => ({ data: null, error: null })
+          eq: (field: string, value: unknown) => {
+            if (field === "slug") matches = value === site.slug
+            return query
+          },
+          maybeSingle: async () => ({ data: matches ? site : null, error: null })
         }
         return query
       }
@@ -53,4 +74,65 @@ test("a request without credentials does not reach database lookups", async () =
   const response = await POST(new Request(url, { method: "POST", body: "{}" }))
   assert.equal(response.status, 401)
   assert.equal(lookups, previousLookups)
+})
+
+function postVote(minecraftUsername = "Player_One") {
+  return POST(new Request(url, {
+    method: "POST",
+    headers: { "x-realfiction-plugin-signature": "test-signature" },
+    body: JSON.stringify({
+      site: "PlanetMinecraft.com",
+      minecraftUsername,
+      voteToken: "test-event-01",
+      address: "192.0.2.1",
+      votedAt: "2026-06-01T00:00:00Z"
+    })
+  }))
+}
+
+test("an alias resolves to one transaction with an exact username and hashed address", async () => {
+  transaction = { data: { ...committed, internal: "hidden" }, error: null }
+  calls.length = 0
+  const response = await postVote(".Bedrock_User")
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), committed)
+  assert.deepEqual(calls, [{
+    name: "record_vote_with_rewards",
+    args: {
+      p_site_id: site.id,
+      p_minecraft_username: ".Bedrock_User",
+      p_provider_event_id: "test-event-01",
+      p_idempotency_key: createHash("sha256").update("PlanetMinecraft.com:test-event-01").digest("hex"),
+      p_ip_hash: createHash("sha256").update("192.0.2.1").digest("hex"),
+      p_voted_at: "2026-06-01T00:00:00.000Z"
+    }
+  }])
+})
+
+test("a committed retry returns duplicate success without another write", async () => {
+  const duplicate = { accepted: true, voteId: committed.voteId, duplicate: true, rewardQueued: true }
+  transaction = { data: duplicate, error: null }
+  calls.length = 0
+  const response = await postVote()
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), duplicate)
+  assert.equal(calls.length, 1)
+})
+
+test("missing RPC, rejected targets and historical gaps never become accepted votes", async () => {
+  for (const [code, status] of [["PGRST202", 503], ["RF001", 422], ["RF002", 409]] as const) {
+    transaction = { data: null, error: { code, message: "internal database detail" } }
+    calls.length = 0
+    const response = await postVote()
+    assert.equal(response.status, status)
+    assert.doesNotMatch(await response.text(), /internal database detail|accepted/)
+    assert.equal(calls.length, 1)
+  }
+})
+
+test("an incomplete success receipt cannot claim a payout", async () => {
+  transaction = { data: { ...committed, rewardQueued: false }, error: null }
+  const response = await postVote()
+  assert.equal(response.status, 500)
+  assert.deepEqual(await response.json(), { error: "Vote could not be processed." })
 })
