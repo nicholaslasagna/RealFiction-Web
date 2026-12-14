@@ -29,6 +29,17 @@ test("every response carries the baseline hardening headers", () => {
   assert.match(h.get("permissions-policy") ?? "", /camera=\(\)/)
 })
 
+test("every route group disallows base URL overrides and object embeds", () => {
+  for (const { source } of groups) {
+    const policy = forSource(source).get("content-security-policy") ?? ""
+    const directives = policy.split(";").map((part: string) => part.trim())
+    for (const name of ["frame-ancestors", "base-uri", "object-src"]) {
+      const matching = directives.filter((part: string) => part.split(/\s+/)[0] === name)
+      assert.deepEqual(matching, [`${name} 'none'`], `${source} must deny ${name}`)
+    }
+  }
+})
+
 test("NO header key is duplicated in any group", () => {
   // A duplicated key is ambiguous — a browser may honour either copy, so an
   // override that appends rather than replaces silently weakens the policy.

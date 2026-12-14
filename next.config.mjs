@@ -23,13 +23,17 @@ const nextConfig = {
    * is the one CSP directive that cannot be expressed any other way and is not
    * affected by inline scripts.
    *
-   * Verified against the full browser suite rather than assumed compatible.
+   * No page relies on a custom base URL or embedded object content. Deny
+   * both without changing Next.js scripts, forms, or Turnstile frames.
    */
   async headers() {
     const base = [
       // Clickjacking. `frame-ancestors` is the modern control; X-Frame-Options
       // is kept for older agents that ignore CSP.
-      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      {
+        key: "Content-Security-Policy",
+        value: "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+      },
       { key: "X-Frame-Options", value: "DENY" },
       // Stops a response being reinterpreted as a different content type, which
       // is how a JSON endpoint becomes a script include.
