@@ -399,9 +399,9 @@ queued for RealCore. Entitlement and reward history is never deleted.
 2. `RealVoteBridge` receives the NuVotifier event on Velocity and forwards it to `/api/vote` with RealCore-style HMAC auth.
 3. Vote log is persisted with idempotency.
 4. Vote streaks update atomically via `apply_vote_streak`.
-5. Safe vote reward is queued; a milestone reward is queued when monthly votes hit 5, 15, 30, or 75.
-6. RealCore polls and delivers the vote and milestone rewards on the backend server.
-7. RealCore acknowledges final status.
+5. The database pins pending vote rewards and monthly milestones to `lobby-1`, including manual retries. Arcade continues to poll for its own work. If Lobby1 goes offline the rewards wait for its return.
+6. Lobby1 credits the global economy ledger once per reward ID. The standard amount is $250. Monthly bonuses of $500, $1,000, $1,500 and $2,500 apply at votes 5, 15, 30 and 75. The three larger bonuses require an exact claimed queue entry, vote, UUID, amount, currency and receipt key. The ordinary gameplay credit limit stays unchanged. Keep command fallback off.
+7. RealCore acknowledges final status. For a failed vote, check the original queue ID in the ledger and local delivery journal before recovery. Retry only confirmed unpaid rows with their existing IDs. Never resubmit the vote, increment the streak or issue a separate manual credit to fix a receipt.
 
 NuVotifier backend plugin-messaging forwarding is not part of the RealFiction
 reward path. It can be disabled after RealVoteBridge is confirmed active, as
