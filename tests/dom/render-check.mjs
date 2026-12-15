@@ -18,15 +18,16 @@ import { spawn } from "node:child_process"
 import { setTimeout as delay } from "node:timers/promises"
 
 import { parse } from "parse5"
+import { PREVIEW_STATES } from "../../lib/dev/preview-fixtures.ts"
 
 // Next refuses to run two dev servers for the same directory, so reuse one if a
 // developer already has it open and start our own otherwise.
 const PORT = Number(process.env.RF_DOM_PORT ?? 3210)
-const BASE = `http://localhost:${PORT}`
+const BASE = `http://127.0.0.1:${PORT}`
 
 async function alreadyRunning() {
   try {
-    const probe = await fetch(`${BASE}/store`, { signal: AbortSignal.timeout(2000) })
+    const probe = await fetch(`${BASE}/store`, { redirect: "error", signal: AbortSignal.timeout(12000) })
     return probe.ok
   } catch {
     return false
@@ -37,7 +38,8 @@ let failures = 0
 
 function check(name, fn) {
   try {
-    fn()
+    const result = fn()
+    assert.ok(!(result instanceof Promise), "fetch fixtures before each synchronous check")
     results.push({ name, ok: true })
   } catch (error) {
     failures++
@@ -87,7 +89,7 @@ function text(html) {
     }
   }
 
-  visit(parse(html))
+  visit(typeof html === "string" ? parse(html) : html)
 
   return (
     // One newline per node boundary, matching what the old `<[^>]+>` -> "\n"
@@ -100,6 +102,25 @@ function text(html) {
   )
 }
 
+// Keep the test focused on the customer-facing component. The preview notes,
+// navigation and footer may legitimately mention eligibility or policy terms.
+function cashPanel(html) {
+  function find(node) {
+    if (node.attrs?.some(a => a.name === "data-testid" && a.value === "cash-redemption")) return node
+    for (const child of node.childNodes ?? []) {
+      const found = find(child)
+      if (found) return found
+    }
+  }
+  const panel = find(parse(html))
+  assert.ok(panel, "cash-redemption panel is missing")
+  return text(panel)
+}
+
+function fixtureDate(expiresAt) {
+  return new Date(expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })
+}
+
 /** The accounting rows of one purchase card, in document order. */
 function accountingLines(html) {
   const blocks = [...html.matchAll(/data-line="([^"]+)"[\s\S]*?<dt[^>]*>([\s\S]*?)<\/dt>[\s\S]*?<dd[^>]*>([\s\S]*?)<\/dd>/g)]
@@ -109,15 +130,21 @@ function accountingLines(html) {
 const reused = await alreadyRunning()
 const server = reused
   ? null
-  : spawn("npm", ["run", "dev"], {
+  : spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(PORT)], {
       env: {
         ...process.env,
         PORT: String(PORT),
         NODE_ENV: "development",
+        NEXT_TELEMETRY_DISABLED: "1",
         // TEST-ONLY gate values, applied to this harness's dev server alone.
         // Production defaults are untouched: with any of these absent the store
         // renders the coming-soon card and checkout refuses before any state.
         STORE_GIFT_CARDS_ENABLED: "true",
+        STRIPE_GIFT_CARDS_APPROVED: "true",
+        STRIPE_ENVIRONMENT: "test",
+        STRIPE_SECRET_KEY: "sk_test_dom_fixture",
+        STRIPE_WEBHOOK_SECRET: "whsec_dom_fixture",
+        NEXT_PUBLIC_SITE_URL: BASE,
         // Part of the storefront gate — see playwright.config.ts.
         ABUSE_SUBJECT_PEPPER: "dom-harness-pepper-not-a-secret",
         GIFT_CARD_TAX_TREATMENT_REVIEWED: "no_tax_at_sale",
@@ -136,7 +163,7 @@ if (reused) {
 }
 
 async function get(path) {
-  const response = await fetch(`${BASE}${path}`)
+  const response = await fetch(`${BASE}${path}`, { redirect: "error" })
   return { status: response.status, html: await response.text() }
 }
 
@@ -145,7 +172,7 @@ try {
   let up = reused
   for (let i = 0; !up && i < 60; i++) {
     try {
-      const probe = await fetch(`${BASE}/store`)
+      const probe = await fetch(`${BASE}/store`, { redirect: "error" })
       if (probe.ok) {
         up = true
         break
@@ -237,8 +264,8 @@ try {
     assert.ok(!/upgrade_credit_reservations|source_order_item|payment_reviews/i.test(body), "table name")
   })
 
-  check("an empty history renders the empty state, not a blank card", async () => {
-    const empty = await get("/dev/preview/orders-empty")
+  const empty = await get("/dev/preview/orders-empty")
+  check("an empty history renders the empty state, not a blank card", () => {
     assert.match(text(empty.html), /No purchases yet/)
   })
 
@@ -252,6 +279,10 @@ try {
     // 5 available products x 4 durations.
     assert.equal(radios, 20)
     assert.equal((text(store.html).match(/Sales paused/g) ?? []).length, 2)
+    for (const rank of ["RealVIP", "RealSupporter"]) {
+      assert.ok(text(store.html).includes(`${rank} is temporarily unavailable`))
+      assert.ok(!store.html.includes(`aria-label="${rank} duration"`))
+    }
   })
 
   check("every card carries the one-time-payment disclosure", () => {
@@ -304,38 +335,55 @@ try {
     assert.ok(!/colour/i.test(text(store.html)), "British spelling on the store page")
   })
 
-  const active = await get("/dev/preview/active-realvip")
+  const active = await get("/dev/preview/active-cosmetic")
 
   check("an active entitlement shows its real expiry date", () => {
-    assert.match(text(active.html), /Active until September 18, 2026/)
+    const [{ expiresAt }] = PREVIEW_STATES["active-cosmetic"].entitlements
+    assert.ok(Date.parse(expiresAt) > Date.now(), "active cosmetic fixture must stay in the future")
+    assert.ok(text(active.html).includes(`Active until ${fixtureDate(expiresAt)}`))
   })
 
   check("existing access does not offer overlapping purchases", () => {
     assert.match(text(active.html), /Already active/)
+    assert.equal((text(active.html).match(/Sales paused/g) ?? []).length, 2)
+    assert.doesNotMatch(active.html, /aria-label="Particle Vault duration"/)
     assert.doesNotMatch(text(active.html), /would extend access/)
   })
 
-  check("stacked purchases show the FURTHEST expiry, not the most recent", async () => {
-    const stacked = await get("/dev/preview/stacked-renewals")
-    assert.match(text(stacked.html), /Active until December 18, 2026/)
-    assert.ok(!/Active until September 18, 2026/.test(text(stacked.html)))
+  const stacked = await get("/dev/preview/stacked-renewals")
+  check("stacked purchases show the FURTHEST expiry, not the most recent", () => {
+    const dates = PREVIEW_STATES["stacked-renewals"].entitlements.map(row => row.expiresAt).sort()
+    assert.ok(text(stacked.html).includes(`Active until ${fixtureDate(dates.at(-1))}`))
+    assert.ok(!text(stacked.html).includes(`Active until ${fixtureDate(dates[0])}`))
   })
 
-  check("expired access reads as expired and projects from today", async () => {
-    const expired = await get("/dev/preview/expired-realvip")
+  const expired = await get("/dev/preview/expired-realvip")
+  check("expired rank access does not re-enable purchases", () => {
     assert.match(text(expired.html), /Expired July 5, 2026/)
-    assert.match(text(expired.html), /Estimated expiration if purchased today/)
+    assert.equal((text(expired.html).match(/Sales paused/g) ?? []).length, 2)
+    assert.doesNotMatch(expired.html, /aria-label="RealVIP duration"/)
   })
 
-  check("RealVIP and RealSupporter are independent — one active does not imply the other", async () => {
-    const supporter = await get("/dev/preview/active-realsupporter")
-    const body = text(supporter.html)
-    // Exactly one product reports active access.
-    assert.equal((body.match(/Active until/g) ?? []).length, 1)
-    assert.ok(!/included with/i.test(body))
+  const expiredCosmetic = await get("/dev/preview/expired-cosmetic")
+  check("an expired cosmetic can be purchased again with a new term", () => {
+    assert.match(text(expiredCosmetic.html), /Expired July 5, 2026/)
+    assert.match(expiredCosmetic.html, /aria-label="Particle Vault duration"/)
+    assert.match(text(expiredCosmetic.html), /Estimated expiration if purchased today/)
   })
 
-  check("gift cards are coming soon with NO purchase action and no SKU exposed", () => {
+  for (const state of ["active-realvip", "active-realsupporter"]) {
+    const rank = await get(`/dev/preview/${state}`)
+    check(`${state} keeps the existing term without offering either rank for sale`, () => {
+      const body = text(rank.html)
+      assert.equal((body.match(/Active until/g) ?? []).length, 1)
+      assert.equal((body.match(/Already active/g) ?? []).length, 1)
+      assert.equal((body.match(/Sales paused/g) ?? []).length, 1)
+      assert.ok(!/included with/i.test(body))
+      assert.doesNotMatch(rank.html, /aria-label="Real(VIP|Supporter) duration"/)
+    })
+  }
+
+  check("disabled gift cards expose no purchase action or SKU", () => {
     assert.match(text(store.html), /gift cards/i)
     assert.ok(!/gift-card-\d+/.test(store.html), "a gift-card SKU reached the client")
   })
@@ -383,9 +431,13 @@ try {
   const claimPage = await get("/gift-cards/claim")
   const terms = await get("/legal/gift-cards")
 
-  check("the gift-card terms page renders and is marked a draft", () => {
+  check("the published gift-card terms describe verified claims and review holds", () => {
     assert.equal(terms.status, 200)
-    assert.match(text(terms.html), /Draft — not yet in effect/)
+    const visible = text(terms.html).replace(/\s+/g, " ")
+    assert.match(visible, /Published/i)
+    assert.doesNotMatch(visible, /Draft — not yet in effect|Anyone holding that link|immediately after payment/i)
+    assert.match(visible, /verified email address matching/i)
+    assert.match(visible, /credit placed on hold/i)
     assert.match(text(terms.html), /not redeemable for cash except where required by law/i)
     assert.match(text(terms.html), /never expires|do not expire/i)
   })
@@ -437,7 +489,10 @@ try {
 
   check("the gift-card form carries every required disclosure", () => {
     const visible = text(giftStore.html)
-    assert.match(visible, /Delivered by email immediately after payment/i)
+    assert.match(visible, /Sent by email after payment. Please allow a few minutes/i)
+    assert.match(visible, /Buyers and recipients must be at least 18/i)
+    assert.match(visible, /at least 18, live in the United States and am currently in the United States/i)
+    assert.match(visible, /linked, verified Minecraft account/i)
     assert.match(visible, /Never expires\. No inactivity, maintenance, or service fees/i)
     assert.match(visible, /Cannot be used to buy another gift card/i)
     assert.match(visible, /Not redeemable for cash except where required by law/i)
@@ -485,8 +540,24 @@ try {
   })
 
   check("the gift-card form links to working terms and support", () => {
-    assert.match(giftStore.html, /href="\/legal\/gift-cards"/)
-    assert.match(giftStore.html, /mailto:support@realfiction\.live/)
+    const forms = []
+    const collect = (node, current) => {
+      if (node.tagName === "form") {
+        current = { method: node.attrs.find(a => a.name === "method")?.value, links: new Set() }
+        forms.push(current)
+      }
+      if (current && node.tagName === "a") {
+        current.links.add(node.attrs.find(a => a.name === "href")?.value)
+      }
+      for (const child of node.childNodes ?? []) collect(child, current)
+    }
+    collect(parse(giftStore.html))
+    const form = forms.find(f => f.links.has("/legal/gift-cards"))
+    assert.ok(form, "the purchase form must link to the gift card terms")
+    assert.equal(form.method?.toLowerCase(), "post")
+    for (const link of ["/terms", "/privacy", "mailto:support@realfiction.live"]) {
+      assert.ok(form.links.has(link), `gift card purchase form is missing ${link}`)
+    }
   })
 
   check("NO denomination is labelled popular, and there is no urgency copy", () => {
@@ -646,7 +717,7 @@ try {
   // pay them. Every check below is a way that could happen.
   // =========================================================================
   const offer = await get("/dev/preview/cash-redemption-offer")
-  const offerText = text(offer.html)
+  const offerText = cashPanel(offer.html)
 
   check("the entry point asks for a REVIEW, not a payout", () => {
     assert.match(offer.html, /data-testid="cash-redemption-request"/)
@@ -664,7 +735,7 @@ try {
   })
 
   const openReview = await get("/dev/preview/cash-redemption-open")
-  const openText = text(openReview.html)
+  const openText = cashPanel(openReview.html)
 
   check("an open review shows a status and withdraws the button", () => {
     assert.match(openReview.html, /data-testid="cash-redemption-status"/)
@@ -676,12 +747,7 @@ try {
   })
 
   const eligible = await get("/dev/preview/cash-redemption-eligible")
-  // Scoped to the COMPONENT, not the page: the preview harness prints its own
-  // fixture note above it, and that note is allowed to say what the component
-  // must not.
-  const eligibleText = text(
-    eligible.html.slice(eligible.html.indexOf('data-testid="cash-redemption"'))
-  )
+  const eligibleText = cashPanel(eligible.html)
 
   check("an INTERNALLY ELIGIBLE review still reads as under review", () => {
     // The dangerous one: internally a reviewer agreed, but a customer reading
@@ -691,7 +757,7 @@ try {
   })
 
   const closed = await get("/dev/preview/cash-redemption-closed")
-  const closedText = text(closed.html)
+  const closedText = cashPanel(closed.html)
 
   check("a closed review gives NO REASON and no legal reasoning", () => {
     assert.ok(closedText.includes("Review closed"))
@@ -721,8 +787,8 @@ try {
   // =========================================================================
   // The preview harness itself must not exist in production
   // =========================================================================
-  check("an unknown preview state is a 404, not a blank page", async () => {
-    const missing = await get("/dev/preview/definitely-not-a-state")
+  const missing = await get("/dev/preview/definitely-not-a-state")
+  check("an unknown preview state is a 404, not a blank page", () => {
     assert.equal(missing.status, 404)
   })
 } finally {

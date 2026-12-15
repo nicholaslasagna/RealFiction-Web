@@ -45,6 +45,13 @@ export function LegalDocument({
           Last updated {updated}
         </p>
 
+        <nav aria-label="Related policies" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-amber-200 underline underline-offset-4">
+          <Link href="/terms">Terms &amp; Refund Policy</Link>
+          <Link href="/legal/gift-cards">Gift Card Terms</Link>
+          <Link href="/privacy">Privacy Policy</Link>
+          <Link href="/rules">Community rules</Link>
+          <Link href="/contact">Contact support</Link>
+        </nav>
         <div className="mt-6 space-y-4">
           {intro.map((paragraph, index) => (
             <p key={index} className="text-base leading-7 text-muted-foreground">

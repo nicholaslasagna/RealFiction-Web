@@ -211,6 +211,8 @@ export function parseGiftCardCheckout(
 
 export type GiftCardFeatureEnv = {
   STORE_GIFT_CARDS_ENABLED?: string
+  /** Operator records Stripe's account-specific approval for new gift sales only. */
+  STRIPE_GIFT_CARDS_APPROVED?: string
   GIFT_CARD_CLAIM_PEPPER?: string
   GIFT_CARD_ENCRYPTION_KEY?: string
   GIFT_CARD_ENCRYPTION_KEY_VERSION?: string
@@ -263,6 +265,11 @@ export function evaluateGiftCardAvailability(
 ): { available: boolean; reason: string } {
   if ((env.STORE_GIFT_CARDS_ENABLED ?? "").trim().toLowerCase() !== "true") {
     return { available: false, reason: "feature_disabled" }
+  }
+  // An existing store switch or working Stripe credentials cannot establish
+  // account-specific approval for prepaid credit. Require explicit confirmation.
+  if (env.STRIPE_GIFT_CARDS_APPROVED !== "true") {
+    return { available: false, reason: "gift_card_approval_missing" }
   }
   if (!checks.cryptoConfigured) {
     // A card whose credential cannot be sealed can never be delivered, so it

@@ -117,7 +117,7 @@ export function ResetPasswordForm() {
             Pick something at least 8 characters long.
           </p>
 
-          <form className="mt-7 grid gap-5" onSubmit={submit}>
+          <form method="post" className="mt-7 grid gap-5" onSubmit={submit}>
             <label className="grid gap-2 text-sm font-bold text-slate-100">
               New password
               <span className="relative">

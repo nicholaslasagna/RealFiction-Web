@@ -13,6 +13,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
@@ -140,11 +141,11 @@ async function claimGiftCard(email: string, cents: number) {
   return { cardId, balanceCents: body.balanceCents ?? 0 }
 }
 
-function post(body: Record<string, unknown>) {
+function post(body: Record<string, unknown>, headers: Record<string, string> = paidCheckoutHeaders) {
   return checkout(
     new Request("https://realfiction.live/api/store/checkout", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body)
     })
   )
@@ -179,7 +180,7 @@ function resetStripe() {
 // FLOW A — store-credit-only: $25.00 - $7.99 = $17.01
 // ===========================================================================
 
-test("$25 gift credit buys realpets_3m through the REAL checkout route, leaving $17.01", async () => {
+test("$25 gift credit still buys realpets_3m without payment headers, leaving $17.01", async () => {
   resetStripe()
   const email = `a${seq}@e.test`
   const userId = account(email)
@@ -192,7 +193,7 @@ test("$25 gift credit buys realpets_3m through the REAL checkout route, leaving 
     checkoutAttemptId: attemptId(),
     applyStoreCredit: true,
     items: [{ productId: "realpets-3m", quantity: 1 }]
-  })
+  }, {})
   const body = (await response.json()) as { completed?: boolean; orderId?: string; error?: string }
 
   assert.equal(response.status, 200, `checkout failed: ${body.error ?? ""}`)

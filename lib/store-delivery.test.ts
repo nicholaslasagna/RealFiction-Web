@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
@@ -88,7 +89,7 @@ function checkout(extra: Record<string, unknown> = {}) {
   for (const key of Object.keys(filters)) delete filters[key]
   return POST(new Request("https://example.test/api/store/checkout", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...paidCheckoutHeaders },
     body: JSON.stringify({
       provider: "stripe", checkoutAttemptId: "fb4246bc-9c6d-4714-b8db-109741ef4198",
       items: [{ productId: "realvip-3m", quantity: 1 }],

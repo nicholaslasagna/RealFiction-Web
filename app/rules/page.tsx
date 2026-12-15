@@ -16,7 +16,12 @@ export default function RulesPage() {
       <Reveal className="border-b border-amber-200/15 pb-6">
         <h1 className="display-font text-4xl font-semibold leading-tight md:text-5xl">Rules</h1>
         <p className="mt-2 max-w-2xl text-base leading-7 text-muted-foreground">
-          How we keep RealFiction fair and welcoming. These apply everywhere on the network.
+          These rules apply across RealFiction. You must be 13 or older to play and 18 or older for
+          website accounts, linking and purchases. Read our{" "}
+          <a className="underline text-amber-200" href="/terms">terms</a> and{" "}
+          <a className="underline text-amber-200" href="/privacy">privacy policy</a> before joining.
+          {" "}Use <a className="underline text-amber-200" href="/contact">support</a> to report a
+          safety issue, request help or appeal a moderation decision.
         </p>
       </Reveal>
       <Reveal className="mt-8">

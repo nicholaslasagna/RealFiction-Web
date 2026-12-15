@@ -60,6 +60,15 @@ export default async function StorePage() {
               Choose cosmetics, pets, particles, username colors, and lobby perks for 30, 90, 180,
               or 365 days. Every purchase is a one-time payment. No paid power, no gameplay shortcuts.
             </p>
+            <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-100">
+              RealFiction sells these perks in USD. New payments are for U.S. residents aged 18+
+              currently in the United States. Read the{" "}
+              <Link href="/terms" className="text-amber-200 underline">Terms &amp; Refund Policy</Link>
+              {" "}or <Link href="/contact" className="text-amber-200 underline">contact support</Link>.
+            </p>
+            <p className="mt-3 text-sm font-semibold text-slate-100">
+              This independent Minecraft store is not approved by or associated with Mojang or Microsoft.
+            </p>
             <Button asChild className="mt-7" variant="outline">
               <Link href="/account">{link ? "View your account" : "Link your Minecraft account"}</Link>
             </Button>

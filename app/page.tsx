@@ -106,6 +106,12 @@ export default function HomePage() {
           <h1>Welcome to RealFiction</h1>
           <div id="join">
             <ServerAddresses />
+            <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-100">
+              Play free from age 13. Website accounts and purchases are 18+.
+              {" "}<Link href="/rules" className="underline">Rules</Link>
+              {" · "}<Link href="/privacy" className="underline">Privacy</Link>
+              {" · "}<Link href="/store" className="underline">Optional perks and prices</Link>
+            </p>
             <div className="hero-actions">
               <details>
                 <summary className="mc-button">

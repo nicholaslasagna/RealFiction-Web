@@ -55,6 +55,16 @@ test("the purchaser receipt states the amount, masked recipient, and reference",
   assert.match(email.subject, /\$25\.00/)
 })
 
+test("the receipt does not certify delivery of a separately queued email", () => {
+  const email = buildGiftCardPurchaseEmail(PURCHASE)
+  for (const form of [email.text, email.html]) {
+    assert.match(form, /separate email/i)
+    assert.match(form, /allow a few minutes/i)
+    assert.ok(form.includes(`${SITE}/legal/gift-cards`))
+    assert.doesNotMatch(form, /already been sent|safe to .*forward/i)
+  }
+})
+
 test("the recipient address is MASKED in the purchaser receipt", () => {
   const email = buildGiftCardPurchaseEmail(PURCHASE)
   const body = `${email.subject}\n${email.text}\n${email.html}`
@@ -97,6 +107,11 @@ test("the delivery email says opening the link does NOT claim", () => {
   for (const form of [email.text, email.html]) {
     assert.match(form, /does not claim it/i)
     assert.match(form, /keep this link private/i)
+    assert.match(form, /verify the email address that received the card/i)
+    assert.match(form, /at least 18/i)
+    assert.match(form, /verified Minecraft account/i)
+    assert.ok(form.includes(`${SITE}/legal/gift-cards`))
+    assert.doesNotMatch(form, /anyone who has it|see the amount|\branks\b/i)
   }
 })
 

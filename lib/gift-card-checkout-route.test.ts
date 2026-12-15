@@ -7,6 +7,7 @@
 import assert from "node:assert/strict"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders, refusedCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
@@ -18,6 +19,7 @@ const ORDER_ID = "11111111-2222-4333-8444-555555555555"
 /** Test-only key material. Obviously fake, never a real key. */
 const ENV = {
   STORE_GIFT_CARDS_ENABLED: "true",
+  STRIPE_GIFT_CARDS_APPROVED: "true",
   GIFT_CARD_CLAIM_PEPPER: "a".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY: "0".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY_VERSION: "1",
@@ -197,11 +199,11 @@ function reset(overrides: Partial<typeof state> = {}) {
   Object.assign(process.env, ENV)
 }
 
-function post(body: Record<string, unknown>) {
+function post(body: Record<string, unknown>, headers: Record<string, string> = paidCheckoutHeaders) {
   return POST(
     new Request("https://realfiction.live/api/store/gift-cards/checkout", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body)
     })
   )
@@ -214,6 +216,17 @@ const VALID = {
   message: "Happy birthday!",
   sendToSelf: false,
   checkoutAttemptId: ATTEMPT
+}
+
+for (const [reason, headers] of refusedCheckoutHeaders) {
+  test(`enabled gift card checkout refuses ${reason} before claiming an attempt or starting a payment`, async () => {
+    reset()
+    const response = await post(VALID, headers)
+    assert.equal(response.status, 403)
+    assert.deepEqual(state.fingerprints, [])
+    assert.deepEqual(state.orders, [])
+    assert.deepEqual(state.stripeBodies, [])
+  })
 }
 
 // ===========================================================================
@@ -328,6 +341,15 @@ test("a DISABLED feature refuses before any state exists", async () => {
   assert.equal(response.status, 503)
   assert.deepEqual(state.orders, [], "no order was created")
   assert.deepEqual(state.stripeBodies, [], "NO Stripe request was made")
+})
+
+test("without explicit gift card approval the old live configuration cannot start a sale", async () => {
+  reset()
+  delete process.env.STRIPE_GIFT_CARDS_APPROVED
+  const response = await post({ ...VALID, STRIPE_GIFT_CARDS_APPROVED: "true" })
+  assert.equal(response.status, 503)
+  assert.deepEqual(state.orders, [])
+  assert.deepEqual(state.stripeBodies, [])
 })
 
 test("missing crypto configuration refuses before any state exists", async () => {

@@ -8,6 +8,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import test from "node:test"
+import { withCheckoutCountry } from "../worker/checkout-country.ts"
 import { withCustomerRedirect } from "./customer-redirect.ts"
 
 const repoRoot = path.resolve(import.meta.dirname, "..")
@@ -23,7 +24,7 @@ test("wrangler points at the custom entry and schedules the drain", () => {
 test("the entry forwards fetch to the generated OpenNext handler", () => {
   assert.match(workerSource, /import openNextWorker from "\.\.\/\.open-next\/worker\.js"/)
   assert.match(workerSource, /import \{ withCustomerRedirect \} from "\.\.\/lib\/customer-redirect"/)
-  assert.match(workerSource, /fetch:\s*withCustomerRedirect\(openNextWorker\.fetch\)/)
+  assert.match(workerSource, /fetch:\s*withCustomerRedirect\(withCheckoutCountry\(openNextWorker\.fetch\)\)/)
 })
 
 test("the entry exposes scheduled() and passes runtime env explicitly", () => {
@@ -119,5 +120,89 @@ test("www leaves callbacks, APIs, private routes and non-page requests to OpenNe
       return forwarded
     })
     assert.equal(await fetch(request, env, ctx), forwarded, request.url)
+  }
+})
+
+function checkoutRequest(pathname: string, country?: string | null) {
+  const request = new Request("https://example.invalid" + pathname, {
+    method: "POST",
+    headers: [
+      ["host", "example.invalid"],
+      ["content-type", "application/json"],
+      ["X-Rf-Checkout-Country", "US"],
+      ["x-rf-checkout-country", "CA"],
+      ["cf-ipcountry", "US"],
+      ["x-vercel-ip-country", "US"],
+      ["x-middleware-request-x-rf-checkout-country", "US"]
+    ],
+    body: "{}"
+  })
+  if (country !== undefined) Object.defineProperty(request, "cf", { value: { country } })
+  return request
+}
+
+test("OpenNext receives a single runtime-only checkout country independently of URL normalization", async () => {
+  const env = {}
+  const ctx = {}
+  for (const country of ["US", "CA", "us", "T1", "XX", "", null, undefined]) {
+    const fetch = withCustomerRedirect(withCheckoutCountry(async (received, runtimeEnv, context) => {
+      assert.equal(received.headers.get("x-rf-checkout-country"), country === "US" ? "US" : "XX")
+      assert.equal(received.headers.has("x-middleware-request-x-rf-checkout-country"), false)
+      assert.equal(runtimeEnv, env)
+      assert.equal(context, ctx)
+      assert.equal(received.method, "POST")
+      assert.equal(received.bodyUsed, false)
+      assert.equal(await received.text(), "{}")
+      return new Response(null, { status: 204 })
+    }))
+    for (const route of ["/api/store/checkout", "/api/store/gift-cards/checkout/", "/api//store/checkout", "/api/other/../store/checkout?country=US", "/api/store/%63heckout"]) {
+      assert.equal((await fetch(checkoutRequest(route, country), env, ctx)).status, 204)
+    }
+  }
+})
+
+test("country tagging passes through signed bytes and non-payment requests outside the US", async () => {
+  const bytes = new Uint8Array([0, 13, 10, 0xc3, 0xa9, 0xff, 10])
+  for (const route of ["/api/webhooks/stripe", "/api/plugin/rewards/poll", "/api/gift-cards/claim"]) {
+    const request = new Request(apex + route, {
+      method: "POST", headers: { "stripe-signature": "signed", "content-type": "application/octet-stream" }, body: bytes
+    })
+    const fetch = withCheckoutCountry(async received => {
+      assert.equal(received.url, request.url)
+      assert.equal(received.headers.get("x-rf-checkout-country"), "XX")
+      assert.equal(received.headers.get("stripe-signature"), "signed")
+      assert.equal(received.bodyUsed, false)
+      assert.deepEqual(new Uint8Array(await received.arrayBuffer()), bytes)
+      return new Response(null, { status: 204 })
+    })
+    assert.equal((await fetch(request, {}, {})).status, 204)
+  }
+})
+
+// Exercise the generated adapter through the NextRequest boundary only.
+// The generated runtime installs global shims, so keep this last in this test file.
+test("OpenNext middleware preserves the trusted country for both Next.js checkout routes", { skip: skipUnbuilt }, async () => {
+  const { handler } = await import("../.open-next/middleware/handler.mjs")
+  const { runWithCloudflareRequestContext } = await import("../.open-next/cloudflare/init.js")
+  const { NextRequest } = await import("next/server.js")
+  const ctx = { waitUntil() {} }
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => assert.fail("unexpected network access")
+    for (const country of ["US", "GB", undefined]) {
+      const fetch = withCheckoutCountry(async (request, env, context) => {
+        const routed = await runWithCloudflareRequestContext(request, env, context, () => handler(request, env, context))
+        assert.ok(routed instanceof Request)
+        const next = new NextRequest(routed)
+        assert.equal(next.headers.get("x-rf-checkout-country"), country === "US" ? "US" : "XX")
+        assert.equal(await next.text(), "{}")
+        return new Response(null, { status: 204 })
+      })
+      for (const route of ["/api/store/checkout", "/api/store/gift-cards/checkout"]) {
+        assert.equal((await fetch(checkoutRequest(route, country), {}, ctx)).status, 204)
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch
   }
 })

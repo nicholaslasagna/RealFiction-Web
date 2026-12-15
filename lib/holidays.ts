@@ -52,7 +52,7 @@ export const HOLIDAYS: Record<string, Holiday> = {
     greeting: "Happy Valentine's Day",
     greetingEmoji: "💝",
     stripe: ["#ff5d8f", "#ffe0ec", "#e23e76"],
-    storeBanner: "💝 Valentine's — treat someone (or yourself)",
+    storeBanner: "💝 Valentine's — find a new favorite pet",
     effect: { kind: "glyphs", glyphs: ["❤️", "💕", "💗"], count: 60, spin: false }
   },
   mardigras: {
@@ -79,7 +79,7 @@ export const HOLIDAYS: Record<string, Holiday> = {
     greeting: "Happy St. Patrick's Day",
     greetingEmoji: "🍀",
     stripe: ["#2fae57", "#f6f4ef", "#ffce54"],
-    storeBanner: "☘️ Lucky days — cosmetics & ranks",
+    storeBanner: "☘️ Lucky days — pick a new lobby look",
     effect: { kind: "glyphs", glyphs: ["☘️", "🍀"], count: 55, spin: true }
   },
   easter: {
@@ -106,7 +106,7 @@ export const HOLIDAYS: Record<string, Holiday> = {
     greeting: "Happy Halloween",
     greetingEmoji: "🎃",
     stripe: ["#ff7518", "#1a1024", "#a767ff"],
-    storeBanner: "🎃 Trick or treat — haunt your profile with cosmetics",
+    storeBanner: "🎃 Trick or treat — haunt the lobby in style",
     effect: { kind: "halloween" }
   },
   thanksgiving: {
@@ -133,7 +133,7 @@ export const HOLIDAYS: Record<string, Holiday> = {
     greeting: "Merry Christmas",
     greetingEmoji: "🎄",
     stripe: ["#d32f2f", "#f6f4ef", "#2e9e54"],
-    storeBanner: "🎄 Happy Holidays — gift a friend a cosmetic or rank",
+    storeBanner: "🎄 Happy Holidays — explore lobby cosmetics",
     effect: { kind: "christmas" }
   },
   anniversary: {

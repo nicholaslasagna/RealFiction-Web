@@ -226,7 +226,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "Gift Cards",
     category: "gift-cards",
     description:
-      "Send store credit by email. Gift cards have a separate checkout and cannot be purchased with store credit.",
+      "Claim an existing card using the private link in your email. Gift cards cannot be purchased with store credit.",
     stripeEntitlement: "store.credit",
     prices: [],
     banner: null,
@@ -332,7 +332,7 @@ export const STORE_SECTIONS: Array<{ id: StoreCategory; title: string; blurb: st
   { id: "particles", title: "Particles", blurb: "Emerald Aura and Cloud Trail for the lobby." },
   { id: "identity", title: "Identity", blurb: "Username colors for the lobby player list." },
   { id: "lobby", title: "Lobby", blurb: "Lobby-only perks. Never survival, Factions, PvP, or BedWars." },
-  { id: "gift-cards", title: "Gift cards", blurb: "Coming soon." }
+  { id: "gift-cards", title: "Gift cards", blurb: "Existing gift cards and store credit remain valid." }
 ]
 
 /**

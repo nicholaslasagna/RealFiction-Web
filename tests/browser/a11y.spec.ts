@@ -28,6 +28,7 @@ test("the gift-card form in an ERROR state has no serious or critical violations
   )
   await page.goto("/store")
   await page.getByLabel(/recipient email/i).fill("friend@example.com")
+  await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
   await page.locator('form button[type="submit"]').click()
   await expect(page.locator("[aria-live=polite][aria-atomic=true]")).toContainText(/nothing has been charged/i)
   await scan(page, "gift-card form (error state)")
@@ -107,6 +108,10 @@ test("KEYBOARD: the whole gift-card form is operable without a mouse", async ({ 
   await page.getByLabel(/your name/i).focus()
   await page.keyboard.type("Nicholas")
 
+  const confirmation = page.getByRole("checkbox", { name: /I confirm that I am at least 18/i })
+  await confirmation.focus()
+  await page.keyboard.press("Space")
+  await expect(confirmation).toBeChecked()
   await page.locator('form button[type="submit"]').focus()
   await expect(page.locator('form button[type="submit"]')).toBeFocused()
 })
@@ -141,6 +146,7 @@ test("LIVE REGION: the error announcement is in a polite live region", async ({ 
 
   const live = page.locator("[aria-live=polite][aria-atomic=true]")
   await expect(live).toBeAttached()
+  await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
   await page.locator('form button[type="submit"]').click()
   await expect(live).toContainText(/nothing has been charged/i)
 })

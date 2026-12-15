@@ -431,7 +431,7 @@ export const rules = [
     items: [
       "Treat every player, builder, and staff member with kindness and respect.",
       "No harassment, discrimination, bullying, hate speech, or targeted abuse — in any form.",
-      "Keep usernames, skins, and profiles appropriate for a community of all ages."
+      "Keep usernames, skins and profiles appropriate for all audiences. Never post someone’s personal information without permission."
     ]
   },
   {
@@ -440,7 +440,7 @@ export const rules = [
       "Keep chat appropriate: no offensive, vulgar, or inappropriate language.",
       "No spamming, flooding, or excessive messaging.",
       "No advertising other servers, services, or unrelated content.",
-      "Advertising scams or deceptive services is strictly prohibited."
+      "Do not promote scams, deceptive services, gambling or real-money trades."
     ]
   },
   {
@@ -465,7 +465,7 @@ export const rules = [
     category: "Purchases & Account",
     items: [
       "Never share your password, login or verification codes, or payment links.",
-      "Chargebacks, payment fraud, and gift-card abuse are reviewed and may remove purchases or access.",
+      "Report payment problems to support or your payment provider. We review disputed transactions and may hold the affected benefits. Fraud or abuse can lead to loss of access.",
       "Cosmetic or rank purchases do not exempt you from the rules or from moderation."
     ]
   }
@@ -558,10 +558,10 @@ export const updates: UpdateEntry[] = [
       {
         heading: "What the store sells",
         items: [
-          "RealVIP and RealSupporter ranks (chat flair, profile frames, lobby-only perks).",
+          "December 15 update — New RealVIP and RealSupporter sales are paused. Existing access is unchanged.",
           "Pets, particles, username colors, and cosmetic bundles.",
           "Lobby flight — usable only in hubs, not in survival, factions, or PvP areas.",
-          "Gift cards for store credit."
+          "Already have a gift card? You can still claim it and spend your credit on eligible items."
         ]
       },
       {

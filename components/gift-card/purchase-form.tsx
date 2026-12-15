@@ -2,6 +2,8 @@
 
 import { useId, useRef, useState } from "react"
 
+import { PurchaseConfirmation } from "@/components/store/purchase-confirmation"
+import { PURCHASE_CONFIRMATION } from "@/lib/store/purchase-eligibility"
 import { Button } from "@/components/ui/button"
 import {
   GIFT_CARD_DENOMINATIONS,
@@ -34,6 +36,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
   // Keep the same identity if the response is lost. Never persist addresses
   // or the personal note in browser storage.
   const attempt = useRef<{ details: string; id: string } | null>(null)
+  const [purchaseConfirmed, setPurchaseConfirmed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -53,7 +56,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (submitting || overLimit) {
+    if (submitting || overLimit || !purchaseConfirmed) {
       return
     }
     setSubmitting(true)
@@ -66,7 +69,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
       }
       const response = await fetch("/api/store/gift-cards/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(purchaseConfirmed ? PURCHASE_CONFIRMATION : {}) },
         body: JSON.stringify({
           slug,
           recipientEmail: sendToSelf ? undefined : recipientEmail.trim(),
@@ -95,7 +98,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
   }
 
   return (
-    <form onSubmit={submit} className="space-y-6">
+    <form method="post" onSubmit={submit} className="space-y-6">
       {!buyerEmail ? (
         <p className="text-sm text-muted-foreground">
           <a className="font-semibold text-amber-200 underline" href="/account">Sign in</a> with a verified email to buy a gift card.
@@ -217,12 +220,23 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
       <div className="rounded-lg border border-amber-200/16 bg-black/24 p-4">
         <p className="text-lg font-semibold text-amber-100">{money(selected.faceValueCents)}</p>
         <ul className="mt-2 space-y-1 text-xs leading-5 text-muted-foreground">
+          <li>Buyers and recipients must be at least 18.</li>
           <li>Sent by email after payment. Please allow a few minutes for delivery.</li>
+          <li>Claim with the private link and a RealFiction account verified at the recipient email address.</li>
+          <li>Spending credit on eligible lobby perks requires a linked, verified Minecraft account.</li>
           <li>Never expires. No inactivity, maintenance, or service fees.</li>
           <li>Cannot be used to buy another gift card.</li>
           <li>Not redeemable for cash except where required by law.</li>
         </ul>
+        <p className="mt-3 text-xs leading-5 text-muted-foreground">
+          By placing your order, you agree to the{" "}
+          <a className="underline" href="/legal/gift-cards">Gift card terms</a> and our{" "}
+          <a className="underline" href="/terms">Terms &amp; Refund Policy</a>. See our{" "}
+          <a className="underline" href="/privacy">Privacy Policy</a>.
+        </p>
       </div>
+
+      <PurchaseConfirmation confirmed={purchaseConfirmed} onConfirm={setPurchaseConfirmed} busy={submitting} />
 
       {/* Errors and progress are announced. A payment flow must not change
           silently for someone not watching the screen. */}
@@ -232,14 +246,10 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
       </div>
 
       <div className="flex flex-wrap items-center gap-4">
-        <Button type="submit" disabled={submitting || overLimit} aria-busy={submitting}>
+        <Button type="submit" disabled={submitting || overLimit || !purchaseConfirmed} aria-busy={submitting}>
           {submitting ? "Starting checkout…" : `Buy ${money(selected.faceValueCents)} gift card`}
         </Button>
         <span className="text-xs text-muted-foreground">
-          <a className="underline" href="/legal/gift-cards">
-            Gift card terms
-          </a>{" "}
-          ·{" "}
           <a className="underline" href="mailto:support@realfiction.live">
             Support
           </a>

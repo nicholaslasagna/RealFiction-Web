@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     "The terms for using RealFiction, buying cosmetic items and supporter perks, gift cards, store credit, refunds, and chargebacks."
 }
 
-const UPDATED = "November 13, 2026"
+const UPDATED = "December 15, 2026"
 
 const INTRO = [
   "These Terms govern your use of the RealFiction website, web store, and Minecraft network, and your purchase of digital items from us. They include our Refund Policy. Please read them before making a purchase.",
@@ -19,37 +19,40 @@ const SECTIONS: LegalSection[] = [
   {
     heading: "1. Accounts and eligibility",
     body: [
-      "You must be at least 18 years old to create a RealFiction account, link a Minecraft account, or make a purchase. You may play on the RealFiction Minecraft server without an account if you are at least 13 years old. If you are under the age of majority where you live, you may purchase only with the permission and involvement of a parent or guardian. You are responsible for activity under your account and for keeping your login credentials secure. Rewards are delivered to the Minecraft account you link, so keep your link accurate."
+      "You must be at least 13 to play. No RealFiction website account is needed to join the Minecraft network. If you are under the age of majority where you live, involve a parent or guardian. A parent’s permission does not lower any minimum age.",
+      "You must be at least 18 to create a website account, link a Minecraft account, claim a gift card or place an order. We accept new payments only from U.S. residents currently in the United States. We check your connection’s country and ask you to confirm your eligibility before payment. This location check does not prevent you from claiming an existing gift card or spending existing credit that covers the whole order.",
+      "Keep your login credentials secure. You are responsible for activity under your account. Check your linked Minecraft identity before ordering."
     ]
   },
   {
-    heading: "2. What you’re buying — cosmetic only",
+    heading: "2. Digital items and fair play",
     body: [
-      "Everything in the store is cosmetic, supporter flair, or convenience for non-combat lobby spaces. RealFiction does not sell gameplay power, competitive advantages, or anything that affects fair play. Items are digital licenses to use features on the network — you are not buying ownership of any in-game content, and access depends on your account remaining in good standing."
+      "RealFiction sells access to cosmetics and lobby features. Purchases do not give competitive advantages, bypass moderation or affect survival gameplay. You receive a license to use the listed features for the selected term while your account is in good standing. Ownership of the game content stays with its owners."
     ]
   },
   {
     heading: "3. Pricing and currency",
     body: [
-      "Prices are listed in U.S. dollars (USD) and may change at any time. The price shown at checkout is the price you pay. You are responsible for any taxes or fees your payment provider or jurisdiction adds."
+      "The store lists prices in U.S. dollars (USD). Prices may change for future orders. Check your items, term, credit applied and payment total before you order. Your bank may separately charge fees. An order fully covered by credit does not charge your card. When a partial credit payment would leave less than $0.50 to pay, we apply less credit so at least $0.50 remains due. Unused credit stays on your account."
     ]
   },
   {
-    heading: "4. Subscriptions and term-based perks",
+    heading: "4. One-time payments and access periods",
     body: [
-      "Some perks are sold for a set term (for example, one month, three months, six months, or a year). Unless a product clearly states it renews automatically, term-based perks are one-time purchases that expire at the end of the term and do not renew. Where a perk does renew, we will make that clear before you buy and you can cancel future renewals from your account."
+      "A one-time payment buys 30, 90, 180 or 365 days of access, as shown for each item. These are fixed day counts, even when the menu uses months as a shortcut. Nothing renews automatically and there is no subscription to cancel. Choose one term per item. You can buy it again after the current term expires. Gift cards and gift-card credit do not expire."
     ]
   },
   {
     heading: "5. Delivery",
     body: [
-      "Purchases are delivered to your linked Minecraft account, usually within a few minutes. Delivery can be delayed by payment review, server restarts, or maintenance. If a purchase hasn’t arrived after a reasonable time, check that your Minecraft account is correctly linked and contact support with your order details."
+      "Game items require a verified email and a single verified Minecraft link. After payment confirmation, the server applies access to the linked player, usually within a few minutes. Check your account for your order history and the linked player. Payment review, restarts or maintenance may delay delivery. Contact support if an item is missing.",
+      "Gift cards have separate email delivery and claim requirements. The Gift Card Terms explain how to use existing cards and balances, even when new card sales are paused."
     ]
   },
   {
     heading: "6. Refund Policy",
     body: [
-      "Because store items are digital and delivered quickly, all sales are generally final. We will, however, issue a refund where the law requires it, or at our discretion when:"
+      "Digital items are generally final sale. If you need a cancellation or refund, contact us promptly. We will issue a refund when the law requires it. The 14-day support window below does not limit legal rights or applicable dispute deadlines. The Gift Card Terms describe refunds for gift cards. We also consider discretionary refunds when one of the following applies."
     ],
     bullets: [
       "You were charged more than once for the same order, or charged in error.",
@@ -61,25 +64,26 @@ const SECTIONS: LegalSection[] = [
   {
     heading: "7. How to request a refund",
     body: [
-      "Email support@realfiction.live within 14 days of your purchase with your order ID, the email used to buy, and your Minecraft username. We review each request individually and respond as quickly as we can. Approved refunds are returned to your original payment method; the item or credit purchased will be removed from your account."
+      "For a discretionary refund, email support@realfiction.live within 14 days of purchase. Include your order ID or gift card reference, the purchase email address and, for game items, the Minecraft username. Never send card numbers, passwords or gift claim links.",
+      "We review each request individually. We return approved payment refunds to the original payment method. If you also used store credit, support reviews the credit portion separately. The refunded item or value is removed. For gift cards, the review depends on whether the card has been claimed or spent."
     ]
   },
   {
     heading: "8. Chargebacks",
     body: [
-      "If you have a problem with an order, please contact us first — we want to make it right. Opening a chargeback or payment dispute instead of contacting us may result in the affected items and credit being revoked and your account and linked Minecraft account being suspended from purchases and rewards while the dispute is reviewed. Fraudulent chargebacks may lead to a permanent ban."
+      "Please contact us if something went wrong. You can also contact your payment provider directly and exercise your dispute rights. We may hold the affected credit or suspend purchases and rewards on the accounts involved during review. We may reverse benefits paid for with a reversed payment. Fraudulent chargebacks may lead to a permanent ban."
     ]
   },
   {
     heading: "9. Gift cards and store credit",
     body: [
-      "Gift cards and store credit are redeemable only for store purchases on RealFiction, have no cash value, and cannot be exchanged for cash except where required by law. Credit is tied to the account that redeemed it and is non-transferable. Do not share gift-card codes publicly; we are not responsible for codes that are lost, stolen, or shared."
+      "Use your private claim link with a RealFiction account verified at the recipient address. Keep the link private. Contact support if it is lost or shared. Credit is tied to the account that claims it. It cannot be transferred, used to buy more gift cards or redeemed for cash except where required by law. The Gift Card Terms explain how to request a review."
     ]
   },
   {
     heading: "10. Acceptable use",
     body: [
-      "You agree not to abuse the website or network, including by attempting to exploit the store, charge back legitimate purchases, defraud other players, evade bans, or interfere with the service. We may refuse service, cancel orders, or suspend accounts that violate these Terms or our community rules."
+      "You agree not to abuse the website or network, including by attempting to exploit the store, file fraudulent payment disputes, defraud other players, evade bans, or interfere with the service. We may refuse service, cancel orders, or suspend accounts that violate these Terms or our community rules."
     ]
   },
   {

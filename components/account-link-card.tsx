@@ -369,7 +369,7 @@ export function AccountLinkCard({
         </div>
       </div>
 
-      <form className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={startLink}>
+      <form method="post" className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={startLink}>
         {bedrockAvailable && (
           <fieldset className="sm:col-span-2" disabled={busy}>
             <legend className="mb-2 text-sm font-semibold text-slate-200">Minecraft edition</legend>
