@@ -34,6 +34,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 public final class PlatformApiClient implements Closeable {
+  // Matches MAX_PLUGIN_BODY_BYTES on the website. Use encoded bytes, not UTF-16 length.
+  private static final long MAX_PLUGIN_BODY_BYTES = 4L * 1024 * 1024;
   private final RealCoreConfig config;
   private final Logger logger;
   private final Gson gson = new Gson();
@@ -89,6 +91,10 @@ public final class PlatformApiClient implements Closeable {
 
   private <T> CompletableFuture<T> post(String path, Object payload, Class<T> responseType) {
     String rawBody = gson.toJson(payload);
+    HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.ofString(rawBody);
+    if (body.contentLength() > MAX_PLUGIN_BODY_BYTES) {
+      return CompletableFuture.failedFuture(new PlatformApiException("Plugin request exceeds 4 MiB", 413));
+    }
     URI uri = config.baseUrl().resolve(path);
     long timestamp = System.currentTimeMillis();
     String nonce = HmacSigner.nonce();
@@ -103,28 +109,17 @@ public final class PlatformApiClient implements Closeable {
         .header("x-realfiction-plugin-timestamp", Long.toString(timestamp))
         .header("x-realfiction-plugin-nonce", nonce)
         .header("x-realfiction-plugin-signature", signature)
-        .POST(HttpRequest.BodyPublishers.ofString(rawBody))
+        .POST(body)
         .build();
 
     return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
         .thenApply(response -> {
-          // Log the exact HTTP status + (truncated) response body for API calls.
-          // Always for >=400; on debug for everything. Response bodies carry no
-          // secrets (the HMAC is request-side), so this is safe to log and makes
-          // a failing ack/poll diagnosable directly from the server console.
+          // Payloads may include reward commands, player names or balances.
           if (logger != null && (config.debug() || response.statusCode() >= 400)) {
-            logger.info("API " + path + " -> HTTP " + response.statusCode() + " body=" + truncateBody(response.body()));
+            logger.info("API " + path + " -> HTTP " + response.statusCode());
           }
           return parseResponse(response, responseType);
         });
-  }
-
-  private static String truncateBody(String body) {
-    if (body == null || body.isBlank()) {
-      return "";
-    }
-    String trimmed = body.strip();
-    return trimmed.length() > 500 ? trimmed.substring(0, 500) + "..." : trimmed;
   }
 
   private <T> T parseResponse(HttpResponse<String> response, Class<T> responseType) {

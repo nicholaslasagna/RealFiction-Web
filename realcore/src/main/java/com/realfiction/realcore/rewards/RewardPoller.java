@@ -22,16 +22,23 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public final class RewardPoller {
   private static final int ACK_BATCH_LIMIT = 100;
+  private static final long IDLE_POLL_CAP_MILLIS = 120_000L;
 
-  private final RealCorePlugin plugin;
+  private final Logger logger;
   private final RealCoreConfig config;
   private final RealCoreScheduler scheduler;
-  private final PlatformApiClient apiClient;
-  private final RewardDispatcher dispatcher;
+  private final Function<PollRewardsRequest, CompletableFuture<PollRewardsResponse>> pollRewards;
+  private final Function<AckRewardsRequest, CompletableFuture<AckRewardsResponse>> ackRewards;
+  private final Function<RewardPayload, CompletableFuture<RewardDeliveryResult>> dispatch;
+  // Monotonic deadlines keep wall-clock corrections from delaying polls or retries.
+  private final LongSupplier clock;
   private final AtomicBoolean tickRunning = new AtomicBoolean(false);
   private final AtomicBoolean running = new AtomicBoolean(false);
   // rewardId -> pending acknowledgement. Keyed by id so a reward can never be
@@ -44,6 +51,8 @@ public final class RewardPoller {
   private final RewardLedger ledger;
   private final RewardPollTelemetry telemetry = new RewardPollTelemetry();
   private ScheduledTaskHandle taskHandle;
+  private long pollDelayMillis;
+  private long nextPollAtMillis;
   // Observer for confirmed first-time deliveries. Used by VoteStatProducer to
   // count vote.standard rewards exactly once per real vote. Writes to the stat
   // writer's in-memory buffer only, so the poll/ack reliability path is
@@ -52,12 +61,24 @@ public final class RewardPoller {
   private volatile Consumer<RewardPayload> deliveryObserver = ignored -> {};
 
   public RewardPoller(RealCorePlugin plugin, RealCoreConfig config, RealCoreScheduler scheduler, PlatformApiClient apiClient, RewardDispatcher dispatcher) {
-    this.plugin = plugin;
+    this(config, scheduler, apiClient::pollRewards, apiClient::ackRewards, dispatcher::dispatch,
+        new RewardLedger(plugin.getDataFolder().toPath().resolve("delivered-rewards.log"), plugin.getLogger()),
+        plugin.getLogger(), () -> System.nanoTime() / 1_000_000L);
+  }
+
+  RewardPoller(RealCoreConfig config, RealCoreScheduler scheduler,
+               Function<PollRewardsRequest, CompletableFuture<PollRewardsResponse>> pollRewards,
+               Function<AckRewardsRequest, CompletableFuture<AckRewardsResponse>> ackRewards,
+               Function<RewardPayload, CompletableFuture<RewardDeliveryResult>> dispatch,
+               RewardLedger ledger, Logger logger, LongSupplier clock) {
+    this.logger = logger;
     this.config = config;
     this.scheduler = scheduler;
-    this.apiClient = apiClient;
-    this.dispatcher = dispatcher;
-    this.ledger = new RewardLedger(plugin.getDataFolder().toPath().resolve("delivered-rewards.log"), plugin.getLogger());
+    this.pollRewards = pollRewards;
+    this.ackRewards = ackRewards;
+    this.dispatch = dispatch;
+    this.ledger = ledger;
+    this.clock = clock;
   }
 
   public void start() {
@@ -65,7 +86,10 @@ public final class RewardPoller {
       return;
     }
     ledger.load();
-    taskHandle = scheduler.runAsyncRepeating(this::tickSafely, 3, config.pollInterval().toSeconds());
+    pollDelayMillis = config.pollInterval().toMillis();
+    nextPollAtMillis = Long.MIN_VALUE;
+    // Check deadlines locally each second so timer jitter does not add another full poll interval.
+    taskHandle = scheduler.runAsyncRepeating(this::tickSafely, 3, 1);
   }
 
   public void stop() {
@@ -102,19 +126,19 @@ public final class RewardPoller {
     if (pending == null) {
       return false;
     }
-    pending.nextRetryAtMillis = 0L;
+    pending.nextRetryAtMillis = Long.MIN_VALUE;
     return true;
   }
 
   /** Human-readable lines describing the rewards still awaiting acknowledgement. */
   public List<String> pendingAckSummaries(int limit) {
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     List<String> out = new ArrayList<>();
     for (PendingAck pending : pendingAcks.values()) {
       if (out.size() >= limit) {
         break;
       }
-      long nextInSeconds = Math.max(0L, (pending.nextRetryAtMillis - now) / 1000L);
+      long nextInSeconds = pending.nextRetryAtMillis <= now ? 0L : (pending.nextRetryAtMillis - now) / 1000L;
       out.add(pending.delivery.rewardId
           + " status=" + pending.delivery.status
           + " attempts=" + pending.attempts
@@ -131,17 +155,19 @@ public final class RewardPoller {
       return;
     }
 
+    // Only queue reads back off; acknowledgements keep their existing retry cadence.
     pollAndDeliver()
         .thenCompose(ignored -> flushDueAcks())
         .exceptionally(error -> {
-          plugin.getLogger().log(Level.WARNING, "Reward tick failed: " + describeFailure(error), error);
+          logger.log(Level.WARNING, "Reward tick failed: " + describeFailure(error), error);
           return null;
         })
         .whenComplete((ignored, error) -> tickRunning.set(false));
   }
 
   private CompletableFuture<Void> pollAndDeliver() {
-    if (!running.get()) {
+    long startedAtMillis = clock.getAsLong();
+    if (!running.get() || startedAtMillis < nextPollAtMillis) {
       return CompletableFuture.completedFuture(null);
     }
 
@@ -152,21 +178,34 @@ public final class RewardPoller {
         config.capabilities()
     );
 
-    return apiClient.pollRewards(request)
+    return CompletableFuture.completedFuture(request).thenCompose(pollRewards)
         .thenCompose(response -> {
-          telemetry.recordPollSuccess(200);
           if (!running.get()) {
             return CompletableFuture.completedFuture(null);
           }
-          if (response == null || response.rewards == null || response.rewards.isEmpty()) {
+          if (response == null || response.rewards == null || response.server == null
+              || !config.serverId().equals(response.server.id)
+              || (response.error != null && !response.error.isBlank())) {
+            throw new IllegalStateException("Invalid reward poll response");
+          }
+          telemetry.recordPollSuccess(200);
+          if (response.rewards.isEmpty()) {
+            long base = config.pollInterval().toMillis();
+            long cap = Math.max(base, IDLE_POLL_CAP_MILLIS);
+            pollDelayMillis += Math.min(pollDelayMillis, cap - pollDelayMillis);
+            nextPollAtMillis = startedAtMillis + pollDelayMillis;
             if (config.debug()) {
-              plugin.getLogger().info("No RealFiction rewards pending (pendingAcks=" + pendingAcks.size() + ").");
+              logger.info("No RealFiction rewards pending (pendingAcks=" + pendingAcks.size() + ").");
             }
             return CompletableFuture.completedFuture(null);
           }
+          pollDelayMillis = config.pollInterval().toMillis();
+          nextPollAtMillis = startedAtMillis + pollDelayMillis;
           return deliverRewards(response);
         })
         .exceptionally(error -> {
+          pollDelayMillis = config.pollInterval().toMillis();
+          nextPollAtMillis = startedAtMillis + pollDelayMillis;
           int status = error instanceof PlatformApiException api ? api.statusCode() : 0;
           telemetry.recordPollFailure(error, status);
           return null;
@@ -180,7 +219,7 @@ public final class RewardPoller {
     for (RewardPayload reward : response.rewards) {
       chain = chain.thenCompose(ignored -> deliverOne(reward).handle((result, error) -> {
         if (error != null) {
-          plugin.getLogger().log(Level.WARNING, "Unexpected reward delivery error for id="
+          logger.log(Level.WARNING, "Unexpected reward delivery error for id="
               + (reward == null ? "unknown" : reward.id), error);
           if (reward != null && reward.id != null) {
             queueAck(RewardDeliveryResult.failed(reward.id, cleanMessage(error)).toAckDelivery());
@@ -213,7 +252,7 @@ public final class RewardPoller {
     // also serves as the in-run duplicate guard (the ledger is updated before the
     // next reward in the batch is processed).
     if (ledger.wasDelivered(reward.id)) {
-      plugin.getLogger().info("Reward already delivered locally; re-acking only: "
+      logger.info("Reward already delivered locally; re-acking only: "
           + reward.rewardKey + " -> " + who + " (id=" + reward.id + ")");
       return CompletableFuture.completedFuture(RewardDeliveryResult.delivered(reward.id));
     }
@@ -224,7 +263,7 @@ public final class RewardPoller {
     if (group != null && !group.isBlank()
         && !group.equalsIgnoreCase("global")
         && !group.equalsIgnoreCase(config.serverGroup())) {
-      plugin.getLogger().warning("Skipped reward (wrong server group: " + group + ") rewardKey=" + reward.rewardKey
+      logger.warning("Skipped reward (wrong server group: " + group + ") rewardKey=" + reward.rewardKey
           + " (this server group=" + config.serverGroup() + ")");
       return CompletableFuture.completedFuture(RewardDeliveryResult.failed(reward.id, "Wrong server group: " + group));
     }
@@ -234,19 +273,19 @@ public final class RewardPoller {
     // the row is settled and not retried.
     String username = reward.minecraftUsername();
     if (username != null && config.skipUsernames().contains(username.toLowerCase(Locale.ROOT))) {
-      plugin.getLogger().info("Skipped test/placeholder vote for username '" + username + "' (configured skip).");
+      logger.info("Skipped test/placeholder vote for username '" + username + "' (configured skip).");
       return CompletableFuture.completedFuture(
           RewardDeliveryResult.failed(reward.id, "Skipped configured test username: " + username));
     }
 
     if (reward.attempts > 1) {
-      plugin.getLogger().info("Retrying reward " + reward.rewardKey + " -> " + who
+      logger.info("Retrying reward " + reward.rewardKey + " -> " + who
           + " (attempt " + reward.attempts + ", id=" + reward.id + ")");
     } else {
-      plugin.getLogger().info("Claimed reward " + reward.rewardKey + " -> " + who + " (id=" + reward.id + ")");
+      logger.info("Claimed reward " + reward.rewardKey + " -> " + who + " (id=" + reward.id + ")");
     }
 
-    return dispatcher.dispatch(reward)
+    return dispatch.apply(reward)
         .thenApply(result -> {
           if (result != null && result.delivered()) {
             // Persist BEFORE the ack so a subsequent ack failure cannot cause a
@@ -254,14 +293,14 @@ public final class RewardPoller {
             ledger.markDelivered(reward.id);
             telemetry.recordDelivered(reward.id);
             notifyDeliveryObserver(reward);
-            plugin.getLogger().info("Delivered reward " + reward.rewardKey + " -> " + who);
+            logger.info("Delivered reward " + reward.rewardKey + " -> " + who);
           } else if (result != null) {
             telemetry.recordFailed(reward.id, result.failureReason());
           }
           return result;
         })
         .exceptionally(error -> {
-          plugin.getLogger().log(Level.WARNING,
+          logger.log(Level.WARNING,
               "Reward dispatch failed for id=" + reward.id + ": " + describeFailure(error), error);
           RewardDeliveryResult failed = RewardDeliveryResult.failed(reward.id, cleanMessage(error));
           telemetry.recordFailed(reward.id, failed.failureReason());
@@ -287,7 +326,7 @@ public final class RewardPoller {
     try {
       deliveryObserver.accept(reward);
     } catch (Throwable error) {
-      plugin.getLogger().log(Level.WARNING, "Reward delivery observer threw; ignoring", error);
+      logger.log(Level.WARNING, "Reward delivery observer threw; ignoring", error);
     }
   }
 
@@ -307,7 +346,7 @@ public final class RewardPoller {
       return CompletableFuture.completedFuture(null);
     }
 
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     List<AckRewardsRequest.Delivery> batch = new ArrayList<>();
     for (PendingAck pending : pendingAcks.values()) {
       if (batch.size() >= ACK_BATCH_LIMIT) {
@@ -326,7 +365,7 @@ public final class RewardPoller {
       return CompletableFuture.completedFuture(null);
     }
 
-    return apiClient.ackRewards(new AckRewardsRequest(config.serverId(), batch))
+    return CompletableFuture.completedFuture(new AckRewardsRequest(config.serverId(), batch)).thenCompose(ackRewards)
         .handle((response, error) -> {
           handleAckResult(batch, response, error);
           return null;
@@ -340,7 +379,7 @@ public final class RewardPoller {
         for (AckRewardsRequest.Delivery delivery : batch) {
           scheduleRetry(delivery.rewardId);
         }
-        plugin.getLogger().log(Level.WARNING,
+        logger.log(Level.WARNING,
             "Reward ack request failed; backing off: " + describeFailure(error), error);
         return;
       }
@@ -359,12 +398,12 @@ public final class RewardPoller {
         if (result != null && result.accepted) {
           // Settled: drop it so we never ack or log it again.
           pendingAcks.remove(delivery.rewardId);
-          plugin.getLogger().info("Acknowledged rewardId=" + delivery.rewardId
+          logger.info("Acknowledged rewardId=" + delivery.rewardId
               + " status=" + result.status + " duplicate=" + result.duplicate);
         } else {
           scheduleRetry(delivery.rewardId);
           String detail = result != null && result.error != null ? result.error : "no result returned";
-          plugin.getLogger().warning("Ack not accepted for rewardId=" + delivery.rewardId
+          logger.warning("Ack not accepted for rewardId=" + delivery.rewardId
               + " (" + detail + "); backing off (attempt " + attemptsOf(delivery.rewardId) + ").");
         }
       }
@@ -383,7 +422,7 @@ public final class RewardPoller {
     }
     long backoff = RewardAckRetryPolicy.backoffMillis(
         pending.attempts, config.pollInterval().toMillis(), ThreadLocalRandom.current());
-    pending.nextRetryAtMillis = System.currentTimeMillis() + backoff;
+    pending.nextRetryAtMillis = clock.getAsLong() + backoff;
   }
 
   private int attemptsOf(String rewardId) {
@@ -431,7 +470,7 @@ public final class RewardPoller {
     private PendingAck(AckRewardsRequest.Delivery delivery) {
       this.delivery = delivery;
       this.attempts = 0;
-      this.nextRetryAtMillis = 0L;
+      this.nextRetryAtMillis = Long.MIN_VALUE;
       this.lastAttemptAtMillis = 0L;
     }
   }

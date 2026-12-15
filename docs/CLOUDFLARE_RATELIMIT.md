@@ -1,60 +1,159 @@
-# Cloudflare Rate Limiting And Abuse Deployment Checklist
+# Cloudflare Cost And Abuse Protections
 
-Edge rate limiting is defense-in-depth in front of the Worker. Every route is
-still server-authoritative and verifies its own auth/signatures; these rules
-exist to blunt brute force, scraping, and cost-amplification before requests
-reach the origin. Configure these in the Cloudflare dashboard (Security → WAF →
-Rate limiting rules) or via the Cloudflare API/Terraform. They are not part of
-`wrangler.toml`.
+The Worker checks plugin authentication headers before reading a body, then
+verifies the HMAC and stores the nonce to prevent replay. It caps actual request
+bytes at **4 MiB** for `/api/plugin/*` and **16 KiB** for `/api/vote`.
+These caps leave public checkout and payment callbacks unchanged.
 
-## Per-route rules
+Verify every backend's egress address before activating an edge IP allowlist.
+Collect HTTP and scheduled-job CPU measurements before changing CPU limits.
+Keep billing information, usage metrics and the egress inventory private.
 
-Counter key is the client IP unless noted. Tune thresholds against real traffic.
+## 1. Find each backend's outbound addresses
 
-| Route | Method | Suggested limit | Action | Why |
-| --- | --- | --- | --- | --- |
-| `/api/store/checkout` | POST | 10 / min, 100 / hr | Managed Challenge then Block | Each call creates a pending order + provider session; spam is costly. |
-| `/api/store/paypal/capture` | GET | 20 / min | Block | Return URL; should only be hit once per checkout. |
-| `/api/account/link/start` | POST | 10 / min, 60 / hr | Block | Authenticated, but cheap to spam to mint verification codes. |
-| `/api/vote` | POST | 60 / min | Block | Shared-secret protected; prefer allowlisting vote-provider source IPs. |
-| `/api/contact` | POST | 5 / 10 min | Block | App enforces the same DB-backed limit; this is a backstop. |
-| `/api/plugin/*` | POST | 600 / min per server | Block | HMAC protected; pair with a source-IP allowlist for the game servers. |
-| `/api/player-count` | GET | 120 / min | Managed Challenge | Public; protect the upstream status provider. |
+Run these in an SSH shell or operating-system terminal **inside the same host or
+container that runs each Minecraft backend**:
 
-## Do not aggressively rate-limit webhooks
+```sh
+curl -4 --fail --silent --show-error --max-time 10 https://realfiction.live/cdn-cgi/trace | sed -n 's/^ip=//p'
+curl -6 --fail --silent --show-error --max-time 10 https://realfiction.live/cdn-cgi/trace | sed -n 's/^ip=//p'
+```
 
-`/api/webhooks/stripe` and `/api/webhooks/paypal` must stay reachable for
-provider retries. Do not challenge or block them by volume. Instead:
+Record the backend name and every successful IPv4/IPv6 result. Cloudflare's
+[`/cdn-cgi/trace` endpoint](https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/)
+reports information about the connection. The `ip=` value is the source address
+seen on that request. A failed IPv6 command may mean IPv6 is unavailable; confirm
+with the host instead of inventing an address or enabling the rule with missing
+information.
 
-- Allowlist Stripe and PayPal webhook source IP ranges (published by each
-  provider) and drop everything else at the WAF.
-- Rely on the in-app signature verification (already enforced) for authenticity.
-- Keep a generous ceiling (e.g. 1000 / min) only as a last-resort flood guard.
+Do not run these in Minecraft's game console or on your laptop. Do not substitute
+the server's DNS lookup result, player connection address, or Cloudflare proxy
+address: NAT, containers, proxies, and IPv6 can make the actual egress different.
+Repeat this for every backend, even if several return the same address.
 
-## WAF / source-IP allowlists
+If the hosting panel offers only a Minecraft console, ask the provider:
 
-- `/api/plugin/*`: create a WAF custom rule that blocks requests whose source IP
-  is not in the RealFiction game-server egress allowlist. HMAC already gates
-  these, but an IP allowlist removes the entire unauthenticated attack surface.
-- Webhooks: allowlist provider IP ranges as above.
+> What fixed public IPv4 and IPv6 source addresses does this server/container use
+> for outbound HTTPS requests to realfiction.live? Can those addresses change
+> after a restart, migration, failover, or NAT-pool rotation?
 
-## Bot and challenge layer
+Collect the complete egress pool if the provider uses more than one address. If
+addresses can change without notice, arrange stable egress before activating a
+strict IP allowlist. Keep this inventory updated before moving a backend.
 
-- Enable Bot Fight Mode (or Super Bot Fight Mode) for the zone.
-- Consider Turnstile on the store checkout and contact form for an additional
-  human-verification signal if abuse appears.
+## 2. Restrict only the plugin paths at the edge
 
-## Caching and method hygiene
+In the `realfiction.live` zone, create a WAF custom rule with action **Block**.
+Use this expression as a template, replacing the documentation addresses with
+**all verified backend IPv4 and IPv6 addresses** before enabling it:
 
-- Confirm all `/api/*` routes are excluded from caching (they are dynamic edge
-  functions; no Cache Rule should match them).
-- Add a WAF rule to drop disallowed methods per route (e.g. anything other than
-  POST on webhook/plugin endpoints, GET on `/api/store/paypal/capture`).
+```text
+(
+  http.request.uri.path eq "/api/plugin"
+  or starts_with(http.request.uri.path, "/api/plugin/")
+)
+and not ip.src in {198.51.100.10 2001:db8::10}
+```
 
-## Post-deploy verification
+Replace both example addresses with verified production addresses. Do not
+activate the template unchanged. Use the actual source-IP field `ip.src`, not a
+client-supplied header. Keep HMAC enabled for allowlisted callers; sharing an IP
+does not make another process an authorized plugin.
 
-- Exceed each threshold from a test IP and confirm the configured action fires.
-- Confirm a legitimate Stripe/PayPal webhook replay is never challenged.
-- Confirm `/api/plugin/*` from a non-allowlisted IP is blocked even with a valid
-  body, and from an allowlisted IP with valid HMAC succeeds.
-- Confirm normal store/vote/contact flows are unaffected at expected volumes.
+This rule deliberately excludes `/api/store/*`, `/api/account/*`,
+`/api/webhooks/stripe`, `/api/webhooks/paypal`, and `/api/vote`. RealVoteBridge
+currently sends `/api/vote` from the Velocity proxy, so any future restriction on
+that endpoint needs the proxy's egress addresses rather than vote-site addresses.
+
+Use **Block**, not Managed Challenge, for machine APIs. The plugin and payment
+providers cannot complete a browser challenge. Do not enable blanket Bot Fight
+Mode, broad `/api/*` blocks, or checkout challenges as part of this change.
+Cloudflare documents [custom rules](https://developers.cloudflare.com/waf/custom-rules/)
+and confirms that requests blocked by WAF do not enter the
+[Worker request counts](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/).
+
+Review existing rule order and URL normalization, and check every hostname that
+serves this Worker. An alternate hostname must not bypass the intended policy.
+
+## 3. Close alternate Worker entry points
+
+First verify in Workers & Pages that the production custom domain/route serves
+the current website, plugin API, and payment callback URLs. The repository's
+`keep_vars = true` preserves variables; it is not proof of domain routing.
+
+Confirm all production domains, payment callbacks and plugin routes. Preserve
+the following settings in `wrangler.toml` once custom routes are verified.
+
+```toml
+workers_dev = false
+preview_urls = false
+```
+
+Do not remove a hostname still used by a backend, staging system, or payment
+provider without updating and testing that caller first. If previews are needed,
+protect them with access controls instead of leaving an unrestricted copy of the
+plugin API. See Cloudflare's
+[`workers.dev` configuration](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
+
+## 4. Verify the budget alert
+
+Check the billing dashboard for an account-wide usage alert and a monitored
+recipient. Use a threshold appropriate to the operating budget. Alerts can
+arrive after usage is incurred and do not pause requests or cap spending.
+See [budget alerts](https://developers.cloudflare.com/billing/manage/budget-alerts/)
+and the [billing changelog](https://developers.cloudflare.com/changelog/product/billing/).
+
+## 5. Choose a CPU limit from measurements
+
+The same Worker serves Next.js pages, checkout, webhooks, plugin batches, and a
+five-minute scheduled invocation containing email delivery, payment recovery,
+refund recovery, retention, and announcement jobs. A low global CPU ceiling can
+interrupt those legitimate operations. The monthly average CPU per request and
+the time a request waits on a database are not suitable ceilings.
+
+Keep the current limit unchanged. Before tuning it, confirm its effective value
+and collect CPU percentiles and maxima for
+successful requests, cold starts, maximum supported plugin batches, and a busy
+scheduled invocation. Include purchase/webhook tests and recovery jobs, then
+select a limit above the measured legitimate maximum with headroom and observe
+it in staging before production. Persist the verified value with
+`[limits] cpu_ms` in `wrangler.toml`. Avoid increasing an existing lower limit by
+assuming the default. A local Wrangler dry-run validates the bundle, not the
+production CPU consumption of these flows.
+
+Until those measurements exist, leave the current live CPU limit unchanged and
+use the edge/body safeguards. A CPU limit applies per invocation and is not a
+monthly spending cap. See [Workers CPU limits](https://developers.cloudflare.com/workers/platform/limits/).
+
+## 6. Rate limiting and verification
+
+A verified source-IP block can reduce unauthenticated plugin traffic. If an additional edge
+rate limit is needed, size it from the combined peak requests of all backends
+sharing an egress IP, including startup leaderboard bursts, uploads, and retries.
+An IP counter includes every server sharing that address. Do not trust a freely supplied
+`serverId` header as an authenticated rate-limit identity. Confirm the account's
+available rate-limit windows before choosing a threshold and keep normal bursts
+below it.
+
+Do not introduce new blanket payment-provider IP allowlists or aggressive
+webhook rate limits. Provider ranges, callback routes, and retry behavior need
+separate verification. Existing in-application payment signatures and checkout
+controls remain required.
+
+Verify each release before declaring the protection active.
+
+- Confirm all backend egress addresses and every Worker entry hostname.
+- From a non-allowlisted address, make a single unsigned plugin request and
+  confirm Cloudflare blocks it before the Worker.
+- From every backend, confirm normal signed heartbeats, reward polls and
+  acknowledgments, playtime uploads, and economy batches succeed.
+- Check that an empty reward queue still backs off and that pending writes and
+  acknowledgment retries drain normally.
+- In the payment test environment, verify checkout, provider callback/webhook
+  processing, and delivery/recovery without a browser challenge.
+- Confirm the budget alerts exist and note that CPU tuning remains pending if
+  no representative runtime measurements were collected.
+
+If a legitimate backend receives a WAF block after activation, disable the new
+plugin rule, verify the missing egress address, then re-enable the corrected
+rule. Do not disable HMAC or payment signature verification to restore access.

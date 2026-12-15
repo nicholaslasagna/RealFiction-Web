@@ -28,14 +28,13 @@ const sessionSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "playtime.session")
+    const auth = await requirePluginAuth(request, "playtime.session")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = sessionSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = sessionSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid playtime payload." }, { status: 400 })

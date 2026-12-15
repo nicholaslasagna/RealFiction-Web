@@ -5,6 +5,7 @@ import com.realfiction.realcore.api.PlatformApiClient;
 import com.realfiction.realcore.api.dto.PlaytimeLeaderboardRequest;
 import com.realfiction.realcore.api.dto.PlaytimeLeaderboardResponse;
 import com.realfiction.realcore.api.dto.PlaytimeSyncRequest;
+import com.realfiction.realcore.api.dto.PlaytimeSyncResponse;
 import com.realfiction.realcore.config.PlaytimeConfig;
 import com.realfiction.realcore.config.RealCoreConfig;
 import com.realfiction.realcore.scheduler.RealCoreScheduler;
@@ -14,13 +15,15 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
+import java.util.Deque;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Tracks per-backend play sessions and reports them to the website so totals span
@@ -41,14 +44,16 @@ import java.util.logging.Level;
  * two caches converge.
  */
 public final class PlaytimeTracker {
-  private final RealCorePlugin plugin;
+  private static final int MAX_EVENTS = 500;
+  private final Logger logger;
   private final RealCoreConfig config;
   private final PlaytimeConfig playtimeConfig;
   private final RealCoreScheduler scheduler;
-  private final PlatformApiClient apiClient;
+  private final Function<PlaytimeSyncRequest, CompletableFuture<PlaytimeSyncResponse>> syncPlaytime;
+  private final Function<PlaytimeLeaderboardRequest, CompletableFuture<PlaytimeLeaderboardResponse>> fetchLeaderboard;
 
   private final Map<UUID, ActiveSession> sessions = new ConcurrentHashMap<>();
-  private final Queue<PlaytimeSyncRequest.Event> pendingDiscrete = new ConcurrentLinkedQueue<>();
+  private final Deque<PlaytimeSyncRequest.Event> pendingDiscrete = new ConcurrentLinkedDeque<>();
   private final Map<String, List<PlaytimeLeaderboardResponse.Entry>> leaderboard = new ConcurrentHashMap<>();
   private final Map<UUID, Long> playerTotals = new ConcurrentHashMap<>();
 
@@ -61,11 +66,20 @@ public final class PlaytimeTracker {
 
   public PlaytimeTracker(RealCorePlugin plugin, RealCoreConfig config, PlaytimeConfig playtimeConfig,
                          RealCoreScheduler scheduler, PlatformApiClient apiClient) {
-    this.plugin = plugin;
+    this(config, playtimeConfig, scheduler, apiClient::syncPlaytime, apiClient::fetchPlaytimeLeaderboard,
+        plugin.getLogger());
+  }
+
+  PlaytimeTracker(RealCoreConfig config, PlaytimeConfig playtimeConfig, RealCoreScheduler scheduler,
+                  Function<PlaytimeSyncRequest, CompletableFuture<PlaytimeSyncResponse>> syncPlaytime,
+                  Function<PlaytimeLeaderboardRequest, CompletableFuture<PlaytimeLeaderboardResponse>> fetchLeaderboard,
+                  Logger logger) {
+    this.logger = logger;
     this.config = config;
     this.playtimeConfig = playtimeConfig;
     this.scheduler = scheduler;
-    this.apiClient = apiClient;
+    this.syncPlaytime = syncPlaytime;
+    this.fetchLeaderboard = fetchLeaderboard;
   }
 
   public void start() {
@@ -77,7 +91,7 @@ public final class PlaytimeTracker {
     leaderboardHandle = scheduler.runAsyncRepeating(this::refreshLeaderboards, 8, playtimeConfig.leaderboardRefresh().toSeconds());
   }
 
-  public void stop() {
+  public synchronized void stop() {
     running.set(false);
     if (flushHandle != null) {
       flushHandle.cancel();
@@ -93,16 +107,21 @@ public final class PlaytimeTracker {
 
   // ---- Called from the listener (on-thread, primitives only) ---------------
 
-  public void onJoin(UUID uuid, String name) {
+  public synchronized void onJoin(UUID uuid, String name) {
     if (!running.get() || uuid == null) {
       return;
     }
     String sessionId = UUID.randomUUID().toString();
-    sessions.put(uuid, new ActiveSession(sessionId, name, System.currentTimeMillis()));
+    if (sessions.putIfAbsent(uuid, new ActiveSession(sessionId, name, System.currentTimeMillis())) != null) {
+      return;
+    }
     pendingDiscrete.add(new PlaytimeSyncRequest.Event("start", sessionId, uuid.toString(), name, 0));
+    if (sessions.size() == 1) {
+      scheduler.runAsync(this::refreshLeaderboards);
+    }
   }
 
-  public void onQuit(UUID uuid, String name) {
+  public synchronized void onQuit(UUID uuid, String name) {
     if (uuid == null) {
       return;
     }
@@ -156,7 +175,7 @@ public final class PlaytimeTracker {
       doFlush().whenComplete((ignored, error) -> flushRunning.set(false));
     } catch (RuntimeException error) {
       flushRunning.set(false);
-      plugin.getLogger().log(Level.WARNING, "Playtime flush failed", error);
+      logger.log(Level.WARNING, "Playtime flush failed", error);
     }
   }
 
@@ -165,7 +184,7 @@ public final class PlaytimeTracker {
 
     List<PlaytimeSyncRequest.Event> discrete = new ArrayList<>();
     PlaytimeSyncRequest.Event event;
-    while ((event = pendingDiscrete.poll()) != null && discrete.size() < 500) {
+    while (discrete.size() < MAX_EVENTS && (event = pendingDiscrete.poll()) != null) {
       discrete.add(event);
     }
 
@@ -181,23 +200,36 @@ public final class PlaytimeTracker {
       return CompletableFuture.completedFuture(null);
     }
 
-    PlaytimeSyncRequest request = new PlaytimeSyncRequest(config.serverId(), config.serverGroup(), reconcile, events);
-    return apiClient.syncPlaytime(request).handle((response, error) -> {
-      if (error != null) {
-        // Start/end are one-shot, so re-queue them; progress regenerates next tick.
-        pendingDiscrete.addAll(discrete);
-        if (reconcile) {
-          needsReconcile.set(true);
+    // Only the first request contains start/end events and startup reconciliation.
+    // Chain progress chunks so a failing server receives one attempt per flush.
+    CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+    for (int offset = 0; offset < Math.max(1, events.size()); offset += MAX_EVENTS) {
+      boolean first = offset == 0;
+      PlaytimeSyncRequest request = new PlaytimeSyncRequest(config.serverId(), config.serverGroup(),
+          first && reconcile, events.subList(offset, Math.min(events.size(), offset + MAX_EVENTS)));
+      chain = chain.thenCompose(ignored -> syncPlaytime.apply(request)).thenAccept(response -> {
+        if (response == null || !response.ok) {
+          throw new IllegalStateException("Missing playtime acknowledgement");
         }
-        if (config.debug()) {
-          plugin.getLogger().log(Level.WARNING, "Playtime sync failed; will retry: " + cleanMessage(error), error);
-        }
-      } else {
         lastSyncAtMillis = System.currentTimeMillis();
-        NetworkStatService stats = plugin.networkStatService();
-        if (stats != null) {
-          stats.refreshPlaytimeKeys();
-        }
+      });
+      if (first) {
+        chain = chain.whenComplete((ignored, error) -> {
+          if (error != null && running.get()) {
+            // Restore one-shot events before newer joins and quits. Progress regenerates.
+            for (int i = discrete.size() - 1; i >= 0; i--) {
+              pendingDiscrete.addFirst(discrete.get(i));
+            }
+            if (reconcile) {
+              needsReconcile.set(true);
+            }
+          }
+        });
+      }
+    }
+    return chain.exceptionally(error -> {
+      if (config.debug()) {
+        logger.log(Level.WARNING, "Playtime sync failed; will retry: " + cleanMessage(error), error);
       }
       return null;
     });
@@ -206,16 +238,16 @@ public final class PlaytimeTracker {
   // ---- Leaderboard cache ---------------------------------------------------
 
   private void refreshLeaderboards() {
-    if (!running.get() || !config.hmacSecretConfigured()) {
+    if (!running.get() || sessions.isEmpty() || !config.hmacSecretConfigured()) {
       return;
     }
     for (String group : playtimeConfig.leaderboardGroups()) {
       int limit = "all".equalsIgnoreCase(group) ? 100 : playtimeConfig.leaderboardSize();
-      apiClient.fetchPlaytimeLeaderboard(new PlaytimeLeaderboardRequest(config.serverId(), group, limit))
+      fetchLeaderboard.apply(new PlaytimeLeaderboardRequest(config.serverId(), group, limit))
           .whenComplete((response, error) -> {
             if (error != null) {
               if (config.debug()) {
-                plugin.getLogger().log(Level.WARNING, "Leaderboard fetch failed (" + group + ")", error);
+                logger.log(Level.WARNING, "Leaderboard fetch failed (" + group + ")", error);
               }
               return;
             }

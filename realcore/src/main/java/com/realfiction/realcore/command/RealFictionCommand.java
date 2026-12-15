@@ -858,7 +858,7 @@ public final class RealFictionCommand implements CommandExecutor, TabCompleter {
     LobbyManager lobby = plugin.lobbyManager();
     send(sender, ChatColor.YELLOW + "Server ID: " + ChatColor.WHITE + config.serverId());
     send(sender, ChatColor.YELLOW + "Base URL: " + ChatColor.WHITE + config.baseUrl());
-    send(sender, ChatColor.YELLOW + "Poll interval: " + ChatColor.WHITE + config.pollInterval().toSeconds() + "s");
+    send(sender, ChatColor.YELLOW + "Base poll interval: " + ChatColor.WHITE + config.pollInterval().toSeconds() + "s");
     send(sender, ChatColor.YELLOW + "Scheduler: " + ChatColor.WHITE + (scheduler == null ? "not loaded" : scheduler.name()));
     send(sender, ChatColor.YELLOW + "Reward polling: " + statusText(plugin.rewardPollingActive()));
     send(sender, ChatColor.YELLOW + "Pending acks: " + ChatColor.WHITE + plugin.pendingAckCount()

@@ -145,6 +145,23 @@ final class BufferedNetworkStatWriterTest {
   }
 
   @Test
+  void temporaryPolicyBlocksAndThrottlesRetainTheStatBatch() {
+    writer.increment("kills.total", UUID.randomUUID(), "Alex", 7);
+    transport.completeWithClientError(403);
+    writer.flushOnce();
+    String firstId = transport.lastRequest().batchId;
+    transport.completeWithClientError(429);
+    writer.flushOnce();
+    assertEquals(firstId, transport.lastRequest().batchId);
+    assertEquals(1, writer.pendingBatchCount());
+    assertEquals(0, writer.droppedBatchCount());
+    transport.completeWithSuccess();
+    writer.flushOnce();
+    assertEquals(firstId, transport.lastRequest().batchId);
+    assertEquals(0, writer.pendingBatchCount());
+  }
+
+  @Test
   void clientErrorDropsBatchAndDoesNotRetry() {
     UUID alex = UUID.randomUUID();
     writer.increment("kills.total", alex, "Alex", 1);
@@ -153,7 +170,7 @@ final class BufferedNetworkStatWriterTest {
     writer.flushOnce();
 
     assertEquals(1, transport.requestCount());
-    assertEquals(0, writer.pendingBatchCount(), "4xx must not requeue");
+    assertEquals(0, writer.pendingBatchCount(), "400 must not requeue");
     assertEquals(1, writer.droppedBatchCount());
     assertEquals(1, writer.flushFailureCount());
   }

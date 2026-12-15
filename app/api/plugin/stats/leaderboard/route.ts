@@ -24,14 +24,13 @@ type LeaderboardRow = {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "stats.leaderboard")
+    const auth = await requirePluginAuth(request, "stats.leaderboard")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = statSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = statSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid stats leaderboard request." }, { status: 400 })

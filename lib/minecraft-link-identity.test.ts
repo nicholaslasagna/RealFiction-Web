@@ -9,7 +9,7 @@ mock.module("@/lib/store-server", { namedExports: { ensureProfileForUser: async 
 mock.module("@/lib/supabase/server", { namedExports: { getAuthenticatedUser: async () => ({ id: "user" }) } })
 mock.module("@/lib/plugin-auth", {
   namedExports: {
-    requirePluginAuth: async () => ({ ok: true, mode: "hmac", serverId: "lobby-1" }),
+    requirePluginAuth: async (request: Request) => ({ ok: true, mode: "hmac", rawBody: await request.text(), serverId: "lobby-1" }),
     parsePluginJson: JSON.parse
   }
 })

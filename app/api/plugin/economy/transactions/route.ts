@@ -49,14 +49,13 @@ type BatchResult = {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "economy.transactions")
+    const auth = await requirePluginAuth(request, "economy.transactions")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = batchSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = batchSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid economy transaction payload." }, { status: 400 })
@@ -86,40 +85,44 @@ export async function POST(request: Request) {
 
     if (error) {
       console.error("plugin_economy_transactions_rpc", describeError(error))
-      const status = error.code && MISSING_SCHEMA_CODES.has(error.code) ? 503 : error.status >= 400 && error.status < 500 ? 400 : 500
-      return safeJsonError(status === 503 ? "Economy is not configured." : "Economy transactions could not be applied.", status)
+      // A blocked service-role request or a throttled database is not a
+      // malformed transaction. The writer retains its original batch on 503.
+      const retry = (error.code && MISSING_SCHEMA_CODES.has(error.code)) || [401, 403, 408, 429].includes(error.status)
+      const status = retry ? 503 : error.status >= 400 && error.status < 500 ? 400 : 500
+      return safeJsonError("Economy transactions could not be applied.", status)
     }
 
     const summary = Array.isArray(data) ? data[0] : data
+    if (summary?.batch_id !== parsed.data.batchId || summary?.submitted_count !== parsed.data.transactions.length) {
+      return safeJsonError("Economy batch could not be confirmed.", 503)
+    }
 
     // Read back committed awards only for parkour. An unavailable receipt must
     // not turn an already committed mixed batch into an HTTP failure.
     let receipts: number[] = []
-    if (summary?.batch_id === parsed.data.batchId && summary.submitted_count === parsed.data.transactions.length) {
-      try {
-        receipts = await confirmedParkourIndices(parsed.data, async (keys) => {
-          const result = await getSupabaseServiceRoleClient()
-            .from("economy_ledger")
-            .select("currency_key,source_server_id,source,category,external_ref_type,external_ref_id,reason,minecraft_uuid,amount_minor,idempotency_key")
-            .eq("currency_key", parsed.data.currencyKey)
-            .eq("source_server_id", parsed.data.serverId)
-            .in("idempotency_key", keys)
-          if (result.error) throw result.error
-          return result.data ?? []
-        })
-      } catch {
-        console.error("plugin_economy_parkour_receipt_unavailable", { batchId: parsed.data.batchId })
-      }
+    try {
+      receipts = await confirmedParkourIndices(parsed.data, async (keys) => {
+        const result = await getSupabaseServiceRoleClient()
+          .from("economy_ledger")
+          .select("currency_key,source_server_id,source,category,external_ref_type,external_ref_id,reason,minecraft_uuid,amount_minor,idempotency_key")
+          .eq("currency_key", parsed.data.currencyKey)
+          .eq("source_server_id", parsed.data.serverId)
+          .in("idempotency_key", keys)
+        if (result.error) throw result.error
+        return result.data ?? []
+      })
+    } catch {
+      console.error("plugin_economy_parkour_receipt_unavailable", { batchId: parsed.data.batchId })
     }
 
     return Response.json({
       ok: true,
       currencyKey: parsed.data.currencyKey,
-      batchId: summary?.batch_id ?? parsed.data.batchId,
-      submitted: Number(summary?.submitted_count ?? parsed.data.transactions.length),
-      applied: Number(summary?.applied_count ?? 0),
-      duplicates: Number(summary?.duplicate_count ?? 0),
-      duplicateBatch: Boolean(summary?.duplicate_batch),
+      batchId: summary.batch_id,
+      submitted: summary.submitted_count,
+      applied: Number(summary.applied_count ?? 0),
+      duplicates: Number(summary.duplicate_count ?? 0),
+      duplicateBatch: Boolean(summary.duplicate_batch),
       confirmedParkourIndices: receipts,
       scale: 100
     })

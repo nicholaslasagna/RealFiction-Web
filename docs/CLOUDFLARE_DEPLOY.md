@@ -1,14 +1,15 @@
 # Cloudflare Deployment & Environment Variables
 
-RealFiction deploys as a **Cloudflare Worker** (not Pages) via OpenNext.
+RealFiction deploys as a **Cloudflare Worker** via OpenNext.
 
 ## Build & deploy configuration
 
-These live in `wrangler.toml` and `package.json` and should not need dashboard changes:
+Use `wrangler.toml` and `package.json` as the source of the build and deployment commands.
 
-- `main = ".open-next/worker.js"`, `[assets] directory = ".open-next/assets"`, `compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]`.
-- `[build] command = "npm run build:cloudflare"` — produces `.open-next/`.
-- Deploy runs `wrangler deploy`, which OpenNext intercepts as `opennextjs-cloudflare deploy`.
+- Run `npm run build:cloudflare` to produce `.open-next/`. The deploy script calls `opennextjs-cloudflare deploy`.
+- Keep `main = "worker/index.ts"`. This entry delegates HTTP requests to the generated Worker, re-exports its Durable Objects and handles scheduled jobs. Deploying only `.open-next/worker.js` would bypass the scheduled mail and payment recovery handlers.
+- Keep the five-minute cron, the `.open-next/assets` directory, `nodejs_compat` and `global_fetch_strictly_public`. Confirm the current custom domains before deploying with `workers_dev` and `preview_urls` disabled.
+- Check the production build branch and command in Workers Builds before publishing a commit. Use a private release record for build IDs, routes, rollback versions and operational evidence. Keep deployment credentials, server addresses, logs and billing details out of this public repository.
 
 > Do **not** set the build command to `npm run build`. `opennextjs-cloudflare build`
 > invokes the package `build` script internally, so `build` must remain `next build`
@@ -21,8 +22,7 @@ There are **two classes**. Set them in the dashboard under
 
 ### 1. Build-time variables (`NEXT_PUBLIC_*`)
 
-Next.js inlines `NEXT_PUBLIC_*` values **at build time**, so these must be present
-during the Cloudflare build (build variables), not only at runtime.
+Next.js inlines `NEXT_PUBLIC_*` values **at build time**. Verify them in the production build environment before packaging. A local fixture build can pass with sign-in disabled and must never be deployed to production.
 
 | Variable | Purpose | Already in wrangler.toml |
 | --- | --- | --- |
@@ -32,6 +32,7 @@ during the Cloudflare build (build variables), not only at runtime.
 | `NEXT_PUBLIC_SUPABASE_URL` | Browser auth (sign in / account) | **no — add it** |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Browser auth (sign in / account) | **no — add it** |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Cloudflare Turnstile widget on sign in/up | **no — add it** |
+| `NEXT_PUBLIC_BEDROCK_LINKING_ENABLED` | Show edition selector | Keep unset until backend Floodgate detection and linking have passed for both editions |
 
 ### Bot protection (Cloudflare Turnstile)
 

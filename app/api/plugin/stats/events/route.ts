@@ -72,14 +72,13 @@ type ApplyResult = {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "stats.events")
+    const auth = await requirePluginAuth(request, "stats.events")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = eventsSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = eventsSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid stat events payload." }, { status: 400 })

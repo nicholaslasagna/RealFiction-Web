@@ -41,6 +41,9 @@ public final class BufferedEconomyTransactionWriter {
 
   private final ConcurrentLinkedQueue<EconomyTransaction> working = new ConcurrentLinkedQueue<>();
   private final Deque<PendingBatch> pending = new ArrayDeque<>();
+  // Rejected 413 batches are split depth-first, before newer work. At most
+  // one original batch (500 transactions) can occupy this deque at a time.
+  private final Deque<List<EconomyTransaction>> splitWork = new ArrayDeque<>();
   private final Object pendingLock = new Object();
 
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -146,6 +149,7 @@ public final class BufferedEconomyTransactionWriter {
     workingCount.set(0);
     synchronized (pendingLock) {
       pending.clear();
+      splitWork.clear();
       pendingCount.set(0);
     }
     lastBatchStatus = "stopped";
@@ -226,6 +230,13 @@ public final class BufferedEconomyTransactionWriter {
   }
 
   private PendingBatch drainWorking() {
+    synchronized (pendingLock) {
+      List<EconomyTransaction> part = splitWork.pollFirst();
+      if (part != null) {
+        workingCount.addAndGet(-part.size());
+        return newBatch(part);
+      }
+    }
     if (working.isEmpty()) {
       return null;
     }
@@ -241,6 +252,10 @@ public final class BufferedEconomyTransactionWriter {
     if (transactions.isEmpty()) {
       return null;
     }
+    return newBatch(transactions);
+  }
+
+  private PendingBatch newBatch(List<EconomyTransaction> transactions) {
     batchesCreated.incrementAndGet();
     recordBatchSize(transactions.size());
     return new PendingBatch(UUID.randomUUID().toString(), transactions);
@@ -300,21 +315,49 @@ public final class BufferedEconomyTransactionWriter {
 
   private void handleSendResult(PendingBatch batch, boolean fromRetryDeque,
                                 EconomyTransactionsResponse response, Throwable error) {
-    if (error == null) {
+    if (error == null && response != null && response.ok) {
       onBatchAccepted(batch, fromRetryDeque, response);
       return;
     }
-    Throwable root = unwrap(error);
+    Throwable root = error == null ? new IllegalStateException("Missing economy acknowledgement") : unwrap(error);
     if (root instanceof PlatformApiException api) {
       lastHttpStatus = api.statusCode();
-      if (api.statusCode() >= 400 && api.statusCode() < 500) {
+      if (api.statusCode() == 413 && batch.transactions.size() > 1) {
+        splitOversizedBatch(batch, fromRetryDeque);
+        return;
+      }
+      if (api.permanentBatchRejection()) {
         onClientError(batch, fromRetryDeque, api);
         return;
+      }
+      if (api.statusCode() == 403 || api.statusCode() == 429) {
+        syncLogger.warnOnce("cf-" + api.statusCode(), "Cloudflare/API " + api.statusCode()
+            + " on economy batch. Retaining original batch for the next flush.");
       }
     } else {
       lastHttpStatus = 0;
     }
     onTransientError(batch, fromRetryDeque, root);
+  }
+
+  private void splitOversizedBatch(PendingBatch batch, boolean fromRetryDeque) {
+    // A 413 rejects the envelope before the RPC. Changed envelopes get new
+    // batch IDs, but each transaction keeps its idempotency key and receipt.
+    List<EconomyTransaction> transactions = batch.transactions;
+    int middle = transactions.size() / 2;
+    synchronized (pendingLock) {
+      if (!running.get()) {
+        return;
+      }
+      if (fromRetryDeque) {
+        removeFromPending(batch);
+      }
+      splitWork.addFirst(transactions.subList(middle, transactions.size()));
+      splitWork.addFirst(transactions.subList(0, middle));
+      workingCount.addAndGet(transactions.size());
+    }
+    lastBatchStatus = "split-413";
+    syncLogger.warnOnce("split-413", "Splitting oversized economy batch at the next flush.");
   }
 
   // Transient failures keep their waiters while the original batch is retried.
@@ -372,10 +415,6 @@ public final class BufferedEconomyTransactionWriter {
     recordBatchGameplayFailures(batch.transactions.size(), true);
     syncLogger.error("permanent API rejection batch=" + batch.batchId + " HTTP " + error.statusCode()
         + " (" + batch.transactions.size() + " txs): " + safeMessage(error));
-    if (error.statusCode() == 403 || error.statusCode() == 429) {
-      syncLogger.warnOnce("cf-" + error.statusCode(), "Cloudflare/API " + error.statusCode()
-          + " on economy batch; fail closed until policy or rate limits recover");
-    }
   }
 
   private void onTransientError(PendingBatch batch, boolean fromRetryDeque, Throwable error) {

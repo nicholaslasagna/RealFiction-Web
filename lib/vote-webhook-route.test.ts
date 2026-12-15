@@ -21,10 +21,11 @@ let transaction: { data: unknown, error: { code: string, message: string } | nul
 
 mock.module("@/lib/plugin-auth", {
   namedExports: {
-    requirePluginAuth: async (_request: Request, rawBody: string, scope: string) => {
+    readPluginBody: async (request: Request) => request.text(),
+    requirePluginAuth: async (request: Request, scope: string) => {
       assert.equal(scope, "vote")
-      authenticatedBody = rawBody
-      return { ok: true, mode: "hmac", serverId: "test-bridge" }
+      authenticatedBody = await request.text()
+      return { ok: true, mode: "hmac", serverId: "test-bridge", rawBody: authenticatedBody }
     }
   }
 })

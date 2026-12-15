@@ -1,5 +1,6 @@
 import "server-only"
 
+import { readBoundedRequestText } from "@/lib/bounded-request-text"
 import {
   constantTimeEqual,
   describeError,
@@ -13,9 +14,10 @@ import {
 import { insertPluginNonce } from "@/lib/supabase/service-role-rest"
 
 const HMAC_WINDOW_MS = 5 * 60 * 1000
+export const MAX_PLUGIN_BODY_BYTES = 4 * 1024 * 1024
 
 export type PluginAuthResult =
-  | { ok: true; mode: "hmac" | "shared-secret"; serverId: string }
+  | { ok: true; mode: "hmac" | "shared-secret"; serverId: string; rawBody: string }
   | { ok: false; response: Response }
 
 async function hmacSha256Hex(secret: string, message: string) {
@@ -39,7 +41,26 @@ function getPluginSecret() {
   }
 }
 
-export async function requirePluginAuth(request: Request, rawBody: string, routeName: string): Promise<PluginAuthResult> {
+export async function readPluginBody(request: Request, maxBytes: number): Promise<string | Response> {
+  const declaredLength = request.headers.get("content-length")
+  if (declaredLength !== null) {
+    const length = Number(declaredLength)
+    if (!/^\d+$/.test(declaredLength) || !Number.isSafeInteger(length)) {
+      return safeJsonError("Invalid request length.", 400)
+    }
+    if (length > maxBytes) {
+      return safeJsonError("Plugin request is too large.", 413)
+    }
+  }
+
+  try {
+    return await readBoundedRequestText(request, maxBytes) ?? safeJsonError("Plugin request is too large.", 413)
+  } catch {
+    return safeJsonError("Invalid plugin request body.", 400)
+  }
+}
+
+export async function requirePluginAuth(request: Request, routeName: string, maxBytes = MAX_PLUGIN_BODY_BYTES): Promise<PluginAuthResult> {
   const expectedSecret = getPluginSecret()
 
   if (!expectedSecret) {
@@ -52,41 +73,26 @@ export async function requirePluginAuth(request: Request, rawBody: string, route
   const signature = request.headers.get("x-realfiction-plugin-signature")
 
   if (serverId && timestamp && nonce && signature) {
+    // Reject malformed credentials before reading or hashing an attacker-controlled body.
+    if (serverId.length < 2 || serverId.length > 80 || !/^\d{1,16}$/.test(timestamp)
+        || !/^[\x20-\x7e]{8,128}$/.test(nonce) || !/^[a-f0-9]{64}$/i.test(signature)) {
+      return { ok: false, response: safeJsonError("Unauthorized.", 401) }
+    }
     const timestampNumber = Number(timestamp)
-    const skewMs = Number.isFinite(timestampNumber) ? Date.now() - timestampNumber : null
-
-    if (skewMs === null || Math.abs(skewMs) > HMAC_WINDOW_MS) {
-      console.warn("plugin_auth_timestamp_rejected", { route: routeName, serverId, skewMs, windowMs: HMAC_WINDOW_MS })
-      return { ok: false, response: Response.json({ error: "Plugin signature expired." }, { status: 401 }) }
+    if (!Number.isSafeInteger(timestampNumber) || Math.abs(Date.now() - timestampNumber) > HMAC_WINDOW_MS) {
+      return { ok: false, response: safeJsonError("Plugin signature expired.", 401) }
     }
 
+    const rawBody = await readPluginBody(request, maxBytes)
+    if (rawBody instanceof Response) return { ok: false, response: rawBody }
     const pathname = new URL(request.url).pathname
     const signedMessage = `${serverId}.${timestamp}.${nonce}.${request.method.toUpperCase()}.${pathname}.${rawBody}`
     const expectedSignature = await hmacSha256Hex(expectedSecret, signedMessage)
-    const providedSignature = signature.toLowerCase()
-
-    if (!constantTimeEqual(providedSignature, expectedSignature)) {
-      // Safe diagnostic: lengths + short prefixes only (never full signatures or
-      // the secret), plus the signed-message shape so a body/path/method drift is
-      // visible. Remove once the pipeline is confirmed healthy.
-      console.warn("plugin_auth_signature_mismatch", {
-        route: routeName,
-        serverId,
-        method: request.method.toUpperCase(),
-        path: pathname,
-        bodyLength: rawBody.length,
-        providedLength: providedSignature.length,
-        expectedLength: expectedSignature.length,
-        providedPrefix: providedSignature.slice(0, 8),
-        expectedPrefix: expectedSignature.slice(0, 8)
-      })
-      return { ok: false, response: Response.json({ error: "Unauthorized." }, { status: 401 }) }
+    if (!constantTimeEqual(signature.toLowerCase(), expectedSignature)) {
+      return { ok: false, response: safeJsonError("Unauthorized.", 401) }
     }
 
-    // Signature is valid past this point; remaining failures are backend/infra
-    // issues (missing runtime secret, DB unavailable) and must not surface as an
-    // uncaught 500. They return 503 so RealCore can distinguish "retry later"
-    // from a genuine auth rejection (401).
+    // Only authenticated requests reach the replay-protection database.
     const nonceHash = await sha256Hex(`${serverId}:${routeName}:${nonce}`)
     let nonceResult: Awaited<ReturnType<typeof insertPluginNonce>>
     try {
@@ -102,48 +108,27 @@ export async function requirePluginAuth(request: Request, rawBody: string, route
     }
 
     const { error } = nonceResult
-
     if (error?.code === "23505" || error?.status === 409) {
-      console.warn("plugin_auth_nonce_replay", { route: routeName, serverId })
-      return { ok: false, response: Response.json({ error: "Plugin request replay rejected." }, { status: 401 }) }
+      return { ok: false, response: safeJsonError("Plugin request replay rejected.", 401) }
     }
-
     if (error) {
       console.error("plugin_auth_nonce", { route: routeName, ...describeError(error) })
       return { ok: false, response: safeJsonError("Plugin authorization could not be verified.", 503) }
     }
 
-    console.info("plugin_auth_ok", { route: routeName, serverId, mode: "hmac" })
-    return { ok: true, mode: "hmac", serverId }
-  }
-
-  // At least one plugin header was present but not the full set — surface which
-  // names are missing so a client header-name typo is obvious in the logs.
-  if (serverId || timestamp || nonce || signature) {
-    console.warn("plugin_auth_missing_headers", {
-      route: routeName,
-      present: {
-        serverId: Boolean(serverId),
-        timestamp: Boolean(timestamp),
-        nonce: Boolean(nonce),
-        signature: Boolean(signature)
-      }
-    })
+    return { ok: true, mode: "hmac", serverId, rawBody }
   }
 
   if (isSharedSecretAuthAllowed()) {
     const providedSecret = getRequestSecret(request, "x-realfiction-plugin-secret")
-
     if (verifySharedSecret(providedSecret, expectedSecret)) {
-      return {
-        ok: true,
-        mode: "shared-secret",
-        serverId: request.headers.get("x-realfiction-plugin-server-id") ?? "shared-secret-client"
-      }
+      const rawBody = await readPluginBody(request, maxBytes)
+      if (rawBody instanceof Response) return { ok: false, response: rawBody }
+      return { ok: true, mode: "shared-secret", serverId: serverId ?? "shared-secret-client", rawBody }
     }
   }
 
-  return { ok: false, response: Response.json({ error: "Unauthorized." }, { status: 401 }) }
+  return { ok: false, response: safeJsonError("Unauthorized.", 401) }
 }
 
 export function parsePluginJson(rawBody: string) {

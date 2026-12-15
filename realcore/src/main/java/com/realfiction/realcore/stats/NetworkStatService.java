@@ -10,10 +10,15 @@ import com.realfiction.realcore.scheduler.RealCoreScheduler;
 import com.realfiction.realcore.scheduler.ScheduledTaskHandle;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Generic, reusable leaderboard cache for any network stat key (playtime.total,
@@ -28,20 +33,20 @@ import java.util.logging.Level;
  * placeholders read this service, fed by {@code POST /api/plugin/stats/leaderboard}
  * ({@code get_stat_leaderboard} over {@code network_stat_totals} /
  * {@code network_leaderboard_cache}). Both sources mirror the same authoritative
- * playtime totals and converge after each refresh; a successful playtime flush
- * also triggers {@link #refreshPlaytimeKeys()} so stat placeholders stay close to
- * legacy ones without waiting for the full refresh interval.
+ * playtime totals and converge on their configured refresh schedules. Reads pause
+ * while this backend is empty and resume immediately when its first player joins.
  *
  * <p>Folia-safe: the only periodic work is an async fetch + a ConcurrentHashMap
  * write; it never touches the Bukkit API.
  */
 public final class NetworkStatService {
-  private final RealCorePlugin plugin;
+  private final Logger logger;
   private final RealCoreConfig config;
   private final StatsConfig statsConfig;
   private final RealCoreScheduler scheduler;
-  private final PlatformApiClient apiClient;
+  private final Function<StatLeaderboardRequest, CompletableFuture<StatLeaderboardResponse>> fetchLeaderboard;
 
+  private final Set<UUID> onlinePlayers = ConcurrentHashMap.newKeySet();
   private final Map<String, List<StatLeaderboardResponse.Entry>> cache = new ConcurrentHashMap<>();
   private final AtomicBoolean running = new AtomicBoolean(false);
   private final AtomicInteger refreshSuccess = new AtomicInteger();
@@ -52,11 +57,17 @@ public final class NetworkStatService {
 
   public NetworkStatService(RealCorePlugin plugin, RealCoreConfig config, StatsConfig statsConfig,
                             RealCoreScheduler scheduler, PlatformApiClient apiClient) {
-    this.plugin = plugin;
+    this(config, statsConfig, scheduler, apiClient::fetchStatLeaderboard, plugin.getLogger());
+  }
+
+  NetworkStatService(RealCoreConfig config, StatsConfig statsConfig, RealCoreScheduler scheduler,
+                     Function<StatLeaderboardRequest, CompletableFuture<StatLeaderboardResponse>> fetchLeaderboard,
+                     Logger logger) {
+    this.logger = logger;
     this.config = config;
     this.statsConfig = statsConfig;
     this.scheduler = scheduler;
-    this.apiClient = apiClient;
+    this.fetchLeaderboard = fetchLeaderboard;
   }
 
   public void start() {
@@ -66,13 +77,26 @@ public final class NetworkStatService {
     handle = scheduler.runAsyncRepeating(this::refreshAll, 10, statsConfig.refreshInterval().toSeconds());
   }
 
-  public void stop() {
+  public synchronized void stop() {
     running.set(false);
     if (handle != null) {
       handle.cancel();
       handle = null;
     }
+    onlinePlayers.clear();
     cache.clear();
+  }
+
+  public synchronized void onJoin(UUID uuid) {
+    if (running.get() && uuid != null && onlinePlayers.add(uuid) && onlinePlayers.size() == 1) {
+      scheduler.runAsync(this::refreshAll);
+    }
+  }
+
+  public synchronized void onQuit(UUID uuid) {
+    if (uuid != null) {
+      onlinePlayers.remove(uuid);
+    }
   }
 
   /** Cached top-N for a stat key (empty until the first refresh lands). */
@@ -116,20 +140,8 @@ public final class NetworkStatService {
     return statsConfig.refreshInterval().toSeconds();
   }
 
-  /** Refreshes configured keys prefixed with {@code playtime.} (called after a playtime flush). */
-  public void refreshPlaytimeKeys() {
-    if (!running.get() || !config.hmacSecretConfigured()) {
-      return;
-    }
-    for (String statKey : statsConfig.leaderboardKeys()) {
-      if (statKey.startsWith("playtime.")) {
-        refreshKey(statKey);
-      }
-    }
-  }
-
   private void refreshAll() {
-    if (!running.get() || !config.hmacSecretConfigured()) {
+    if (!running.get() || onlinePlayers.isEmpty() || !config.hmacSecretConfigured()) {
       return;
     }
     for (String statKey : statsConfig.leaderboardKeys()) {
@@ -140,12 +152,12 @@ public final class NetworkStatService {
   private void refreshKey(String statKey) {
     StatLeaderboardRequest request =
         new StatLeaderboardRequest(config.serverId(), statKey, "player", statsConfig.leaderboardSize(), 60);
-    apiClient.fetchStatLeaderboard(request).whenComplete((response, error) -> {
+    fetchLeaderboard.apply(request).whenComplete((response, error) -> {
       if (error != null) {
         refreshFailure.incrementAndGet();
         lastFailureMessage = statKey + ": " + error.getMessage();
         if (config.debug()) {
-          plugin.getLogger().log(Level.WARNING, "Stat leaderboard fetch failed (" + statKey + ")", error);
+          logger.log(Level.WARNING, "Stat leaderboard fetch failed (" + statKey + ")", error);
         }
         return;
       }

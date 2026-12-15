@@ -8,7 +8,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(20);
+select plan(26);
 
 insert into auth.users (id, email) values ('0b000000-0000-4000-8000-000000000001', 'outbox@example.test')
 on conflict (id) do nothing;

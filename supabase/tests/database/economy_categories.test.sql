@@ -39,8 +39,10 @@ insert into public.economy_server_policies (
     false,
     false,
     false,
-    0,
-    0,
+    -- Allow the sample amounts through the earlier amount checks so each
+    -- assertion reaches its own can_earn or can_spend permission check.
+    1_000_000,
+    1_000_000,
     10,
     'pgtap smp read-only'
   ),

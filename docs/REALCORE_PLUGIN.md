@@ -1,6 +1,6 @@
 # RealCore Plugin Architecture
 
-`RealCore` is the planned RealFiction Minecraft plugin that replaces Tebex fulfillment and connects Purpur/Folia/Paper servers to the platform backend.
+`RealCore` connects the Purpur and Folia backends to the RealFiction platform for account linking, reward delivery and gameplay data.
 
 ## Runtime Targets
 
@@ -31,7 +31,25 @@ Replay protection:
 - Reused nonces are rejected.
 - Expired nonces are pruned by `public.cleanup_plugin_request_nonces()`, scheduled by pg_cron every 15 minutes (migration `202607160001`). Replay safety does not depend on the prune, but **availability does**: unscheduled, the table grows without bound until nonce inserts time out and every plugin request fails with 503.
 
-The server id is part of the signed message, so a server cannot spoof another server's id even though all servers currently share one secret.
+The server ID is signed, which prevents changing it without the secret. All backends
+currently share that secret, so a compromised backend can sign requests for another
+server ID. Keep the secret private and retain HMAC even with an IP allowlist.
+
+Authentication headers are checked before the body is read. The website limits
+`/api/plugin/*` to **4 MiB** and both signed and provider-secret `/api/vote`
+requests to **16 KiB**. It counts actual streamed bytes even without a trustworthy
+`Content-Length`. Normal maximum batches (500 economy/stat records and 100 reward
+acknowledgments) fit. Custom metadata counts toward this total.
+An oversized economy batch splits in order on later flushes. Each smaller
+batch gets a new batch ID and retains each transaction's idempotency key.
+A single oversized transaction fails permanently and does not block the rest.
+Temporary HTTP 403, 408 and 429 responses retain the original economy and stat
+batches for the next flush. Buffers are in memory. Wait for a successful flush
+and check the retry queues before a planned stop or reload.
+
+Invalid credentials and replays do not generate per-request auth
+logs, while authorization-backend failures remain logged and return 503. See
+[`CLOUDFLARE_RATELIMIT.md`](CLOUDFLARE_RATELIMIT.md) for edge protections and rollout.
 
 Shared-secret auth is opt-in for staging/bootstrap only. It is rejected unless `REALCORE_ALLOW_SHARED_SECRET=true`, and must stay unset in production so HMAC is required:
 
@@ -46,6 +64,24 @@ Authorization: Bearer REALCORE_PLUGIN_SECRET
 ```
 
 ## Current Website Endpoints For RealCore
+
+### Server Heartbeat
+
+`POST /api/plugin/server/heartbeat` claims or renews the backend's unique `server.id`.
+RealCore sends on startup, then every 120 seconds after a successful response advertises
+`heartbeatIntervalSeconds: 120`. The matching database ownership window is 360 seconds;
+a competing instance cannot take a live ID between heartbeats. Errors, conflicts, and
+older responses use the original 30-second cadence. Clean shutdown releases immediately.
+After a crash or failed release, the old ownership record can block a replacement for up
+to six minutes; `server.refuseOnDuplicate: true` will disable that replacement until it
+is restarted after expiry. Give simultaneous backends distinct IDs.
+
+Deploy migration `20261215014205_realcore_heartbeat_cadence.sql`, then the website, then the
+new JAR on each backend. The website advertises 120 seconds only when the RPC returns the
+matching capability, so other deployment orders remain safe but may retain 30-second
+traffic until all three pieces are updated. Older JARs also remain compatible. For a
+rollback, restore the older JARs/restart the backends before restoring the old database
+timeout; never shorten the ownership window while clients still heartbeat every 120 seconds.
 
 ### Confirm Minecraft Account Link
 
@@ -76,6 +112,16 @@ Behavior:
 - Returns no private account data.
 
 ### Poll Rewards
+
+The local scheduler checks deadlines every second without sending empty requests.
+HTTP polls use `pollIntervalSeconds` (30 seconds by default); valid empty queue responses
+space them out to 60, then 120 seconds. Work or a failed/malformed response resets the
+base cadence. Acknowledgements and their retries run even on ticks that skip polling.
+This is based on the reward queue, independently
+of local player count, so offline grants and refunds keep processing on the canonical
+reward backend. A new reward during a quiet period may wait up to two minutes before
+it is noticed, plus normal scheduling/request/processing time. Custom base intervals
+above 120 seconds are preserved.
 
 ```text
 POST /api/plugin/rewards/poll
@@ -283,7 +329,7 @@ Legacy playtime placeholders still work and are backed by the playtime leaderboa
 %realcore_playtime_player_total%
 ```
 
-The legacy and generic caches both mirror the same authoritative `playtime_totals` and converge after each refresh. A successful playtime flush also triggers `NetworkStatService.refreshPlaytimeKeys()` so the generic cache stays close to the playtime cache without waiting for the full refresh interval.
+The legacy and generic caches both mirror the same authoritative `playtime_totals` and refresh on their configured schedules while players are online. Empty backends retain their cached values without fetching; the first player joining triggers an asynchronous refresh, including players already online during a reload. Playtime uploads do not trigger extra leaderboard reads. Session uploads, pending retries, rewards, and economy syncing continue independently.
 
 ### Config defaults
 
@@ -293,7 +339,7 @@ modules:
 
 stats:
   enabled: true
-  refreshSeconds: 120      # how often the cache is rebuilt from the website
+  refreshSeconds: 120      # how often the cache refreshes while players are online
   leaderboardSize: 10      # top-N exposed by placeholders
   leaderboards:
     - playtime.total

@@ -22,14 +22,13 @@ const ackSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "rewards.ack")
+    const auth = await requirePluginAuth(request, "rewards.ack")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = ackSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = ackSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid reward acknowledgement payload." }, { status: 400 })

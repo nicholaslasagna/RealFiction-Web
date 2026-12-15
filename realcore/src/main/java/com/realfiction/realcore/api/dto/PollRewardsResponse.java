@@ -5,7 +5,7 @@ import java.util.List;
 
 public final class PollRewardsResponse {
   public ServerInfo server;
-  public List<RewardPayload> rewards = new ArrayList<>();
+  public List<RewardPayload> rewards;
   public String error;
 
   public static final class ServerInfo {

@@ -2,6 +2,9 @@ name = "realfiction"
 main = "worker/index.ts"
 compatibility_date = "2026-05-20"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+# Serve through the realfiction.live custom domains so zone security rules apply.
+workers_dev = false
+preview_urls = false
 
 # Do not delete runtime plaintext vars that are not listed in this file.
 #
