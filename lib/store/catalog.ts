@@ -86,7 +86,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "RealVIP",
     category: "supporter",
     description:
-      "Your [RealVIP] tag appears in public chat across the network and in Java’s TAB list. On Bedrock, use /ranklist. You also get a badge on your account. In the lobby, open /cosmetics to equip Rose Aura and Stardust Trail.",
+      "Your [RealVIP] tag appears in public chat across the network and in Java’s TAB list. Bedrock’s player list can show [VIP]. You also get a badge on your account. In the lobby, open /cosmetics to equip Rose Aura and Stardust Trail.",
     stripeEntitlement: "rank.realvip",
     prices: [
       { slug: "realvip-1m", months: 1, priceCents: 499, stripeLookupKey: "realvip_1m" },
@@ -106,7 +106,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "RealSupporter",
     category: "supporter",
     description:
-      "Your [RealSupporter] tag appears in public chat across the network and in Java’s TAB list. On Bedrock, use /ranklist. You also get a badge on your account. In the lobby, open /cosmetics to choose Aurora Aura or Ember Aura and Comet Trail or Enchanted Trail.",
+      "Your [RealSupporter] tag appears in public chat across the network and in Java’s TAB list. Bedrock’s player list can show [SUP]. You also get a badge on your account. In the lobby, open /cosmetics to choose Aurora Aura or Ember Aura and Comet Trail or Enchanted Trail.",
     stripeEntitlement: "rank.realsupporter",
     prices: [
       { slug: "real-supporter-1m", months: 1, priceCents: 999, stripeLookupKey: "realsupporter_1m" },
@@ -338,7 +338,7 @@ export const STORE_SECTIONS: Array<{ id: StoreCategory; title: string; blurb: st
   {
     id: "supporter",
     title: "Supporter access",
-    blurb: "Both tags can appear together in public chat and Java’s TAB list. Bedrock players can use /ranklist. Equip one aura and one trail at a time."
+    blurb: "Both ranks can appear together. Look for [VIP+SUP] in Bedrock’s player list. If your device shows plain names, use /ranklist."
   },
   { id: "cosmetics", title: "Cosmetics", blurb: "Atelier companions for the lobby." },
   { id: "pets", title: "Pets", blurb: "Companions for the lobby." },
@@ -362,7 +362,7 @@ export const FAIR_PLAY = {
     "Automatic renewals, subscriptions you have to remember to cancel, or hidden charges"
   ],
   sell: [
-    "RealVIP and RealSupporter tags in public chat, Java TAB and /ranklist, plus account badges and lobby effects",
+    "RealVIP and RealSupporter tags in public chat and player lists, plus account badges and lobby effects",
     "Cosmetic Atelier companions in the lobby",
     "Cosmetic pets, particles, and approved username colors",
     "Lobby Flight in the lobby only",

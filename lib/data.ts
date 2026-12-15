@@ -551,7 +551,7 @@ export const updates: UpdateEntry[] = [
       {
         heading: "What the store sells",
         items: [
-          "RealVIP and RealSupporter tags appear in public chat across the network and in Java’s TAB list. Bedrock players can use /ranklist. Each rank includes an account badge and exclusive lobby effects. Use /cosmetics to equip one aura and one trail at a time.",
+          "RealVIP and RealSupporter tags appear in public chat across the network and in Java’s TAB list. Bedrock’s player list can show [VIP], [SUP] or [VIP+SUP]. If your device shows plain names, use /ranklist. Each rank includes an account badge and exclusive lobby effects. Use /cosmetics to equip one aura and one trail at a time.",
           "Pets, particles, username colors, and cosmetic bundles.",
           "Lobby flight — usable only in hubs, not in survival, factions, or PvP areas.",
           "Already have a gift card? You can still claim it and spend your credit on eligible items."

@@ -1,6 +1,6 @@
 {
-  "id": "realrankdisplay", "name": "RealRankDisplay", "version": "1.0.1",
+  "id": "realrankdisplay", "name": "RealRankDisplay", "version": "1.0.2",
   "main": "live.realfiction.ranks.ProxyDisplay",
   "authors": ["RealFiction"],
-  "dependencies": [{"id":"luckperms","optional":false},{"id":"velocitab","optional":false}]
+  "dependencies": [{"id":"luckperms","optional":false},{"id":"velocitab","optional":false},{"id":"geyser","optional":true}]
 }

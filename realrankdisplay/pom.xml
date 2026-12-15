@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>live.realfiction</groupId>
   <artifactId>realrankdisplay</artifactId>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>21</maven.compiler.release>
@@ -14,16 +14,21 @@
   </repositories>
   <dependencies>
     <dependency>
-      <groupId>io.papermc.paper</groupId><artifactId>paper-api</artifactId>
-      <version>1.21.4-R0.1-SNAPSHOT</version><scope>provided</scope>
-    </dependency>
-    <dependency>
       <groupId>com.velocitypowered</groupId><artifactId>velocity-api</artifactId>
       <version>4.4.0</version><scope>system</scope><systemPath>${velocity.jar}</systemPath>
     </dependency>
     <dependency>
       <groupId>net.luckperms</groupId><artifactId>api</artifactId>
       <version>5.4</version><scope>provided</scope>
+    </dependency>
+    <!-- Optional runtime integration. Never bundle a second protocol stack. -->
+    <dependency>
+      <groupId>org.geysermc.geyser</groupId><artifactId>geyser-velocity</artifactId>
+      <version>2.12.2-b1336</version><scope>system</scope><systemPath>${geyser.jar}</systemPath>
+    </dependency>
+    <dependency>
+      <groupId>io.papermc.paper</groupId><artifactId>paper-api</artifactId>
+      <version>1.21.4-R0.1-SNAPSHOT</version><scope>provided</scope>
     </dependency>
     <!-- Compile against the already deployed, pinned Velocitab build. Never shade it. -->
     <dependency>
