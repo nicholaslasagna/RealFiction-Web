@@ -30,6 +30,7 @@ public final class ProxyDisplay {
     private final Logger log;
     private LuckPerms permissions;
     private TabNames tab;
+    private volatile NativeList nativeList = NativeList.NONE;
     private final AtomicLong sequence = new AtomicLong();
     private record Link(ServerConnection connection, UUID nonce) {}
     private final ConcurrentHashMap<UUID, Link> links = new ConcurrentHashMap<>();
@@ -50,6 +51,7 @@ public final class ProxyDisplay {
         tab = new TabNames(this::mask);
         server.getEventManager().register(this, tab);
         server.getChannelRegistrar().register(CHANNEL);
+        nativeList = NativeList.start(server, this::mask, log);
         var commands = server.getCommandManager();
         if (commands.hasCommand("ranklist")) {
             log.warn("The /ranklist command is already registered. Leaving the existing command intact.");
@@ -136,7 +138,10 @@ public final class ProxyDisplay {
         if (packet != null && player.getCurrentServer().orElse(null) == link.connection()) {
             link.connection().sendPluginMessage(CHANNEL, packet);
         }
-        if (changed) tab.refresh(id);
+        if (changed) {
+            nativeList.refresh(id);
+            tab.refresh(id);
+        }
     }
 
     @Subscribe public void connected(ServerPostConnectEvent event) {
@@ -177,6 +182,7 @@ public final class ProxyDisplay {
     }
 
     @Subscribe public void stop(ProxyShutdownEvent event) {
+        nativeList.close();
         server.getChannelRegistrar().unregister(CHANNEL);
         links.clear();
         ranked.clear();
