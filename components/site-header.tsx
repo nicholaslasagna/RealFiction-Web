@@ -77,6 +77,13 @@ export function SiteHeader() {
   // Lock body scroll while the mobile menu is open, and close it on Esc.
   useEffect(() => {
     if (!open) return
+    // The xl layout hides the mobile menu. Release its scroll lock as well.
+    const desktop = window.matchMedia("(min-width: 80rem)")
+    function closeOnDesktop() {
+      if (desktop.matches) setOpen(false)
+    }
+    closeOnDesktop()
+    desktop.addEventListener("change", closeOnDesktop)
     const previous = document.body.style.overflow
     document.body.style.overflow = "hidden"
     function onKey(event: KeyboardEvent) {
@@ -84,6 +91,7 @@ export function SiteHeader() {
     }
     document.addEventListener("keydown", onKey)
     return () => {
+      desktop.removeEventListener("change", closeOnDesktop)
       document.body.style.overflow = previous
       document.removeEventListener("keydown", onKey)
     }
