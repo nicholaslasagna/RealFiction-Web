@@ -21,12 +21,13 @@ type MinecraftLink = {
   minecraft_uuid: string | null
 }
 
-async function getLinks(): Promise<MinecraftLink[]> {
+async function getLinks(userId: string): Promise<MinecraftLink[]> {
   try {
     const supabase = await createSupabaseServerClient()
     const { data } = await supabase
       .from("minecraft_account_links")
       .select("status,minecraft_username,minecraft_uuid")
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
     return (data ?? []) as MinecraftLink[]
   } catch {
@@ -41,7 +42,7 @@ export default async function AccountSettingsPage() {
     redirect("/account")
   }
 
-  const links = await getLinks()
+  const links = await getLinks(user.id)
   const verified = links.find((link) => link.status === "verified")
   const pending = links.find((link) => link.status === "pending")
 

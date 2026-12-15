@@ -32,12 +32,21 @@ const voteSiteAliases: Record<string, string> = {
   minecraftmpcom: "minecraft-mp",
   topg: "topg",
   topgorg: "topg",
+  wwwtopgorg: "topg",
   minecraftmenu: "minecraft-menu",
+  // Keep the original site ID, cooldown and reward history across the rebrand.
   serversminecraft: "servers-minecraft",
+  serversminecraftnet: "servers-minecraft",
+  minerank: "servers-minecraft",
+  minerankcom: "servers-minecraft",
+  wwwminerankcom: "servers-minecraft",
   minecraftbuzz: "minecraft-buzz",
   curseforge: "curseforge",
   mclistio: "mclist-io",
-  mcsl: "mcsl"
+  mcsl: "mcsl",
+  minecraftserverlist: "mcsl",
+  minecraftserverlistcom: "mcsl",
+  wwwminecraftserverlistcom: "mcsl"
 }
 
 // Accept only receipts from a committed transaction. Parsing also strips
@@ -139,10 +148,14 @@ export async function POST(request: Request) {
       serverId: auth.serverId
     })
 
+    // Known provider spellings resolve with one lookup. Keep the original
+    // authenticated site and token above for replay compatibility.
+    const key = voteSiteLookupKey(parsed.data.site)
+    const slug = Object.hasOwn(voteSiteAliases, key) ? voteSiteAliases[key] : parsed.data.site
     const { data: siteBySlug, error: siteBySlugError } = await supabase
       .from("vote_sites")
       .select("id, slug")
-      .eq("slug", parsed.data.site)
+      .eq("slug", slug)
       .eq("active", true)
       .maybeSingle()
 
@@ -150,7 +163,7 @@ export async function POST(request: Request) {
       throw new Error("Could not load vote site.")
     }
 
-    const { data: siteByName, error: siteByNameError } = siteBySlug
+    const { data: siteByName, error: siteByNameError } = siteBySlug || slug !== parsed.data.site
       ? { data: null, error: null }
       : await supabase
           .from("vote_sites")
@@ -163,21 +176,7 @@ export async function POST(request: Request) {
       throw new Error("Could not load vote site.")
     }
 
-    const aliasSlug = voteSiteAliases[voteSiteLookupKey(parsed.data.site)]
-    const { data: siteByAlias, error: siteByAliasError } = siteBySlug || siteByName || !aliasSlug
-      ? { data: null, error: null }
-      : await supabase
-          .from("vote_sites")
-          .select("id, slug")
-          .eq("slug", aliasSlug)
-          .eq("active", true)
-          .maybeSingle()
-
-    if (siteByAliasError) {
-      throw new Error("Could not load vote site.")
-    }
-
-    const site = siteBySlug ?? siteByName ?? siteByAlias
+    const site = siteBySlug ?? siteByName
 
     if (!site) {
       return Response.json({ error: "Unknown vote site." }, { status: 404 })

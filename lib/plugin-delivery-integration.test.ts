@@ -139,3 +139,31 @@ test("playtime end retries preserve one session and one cumulative total per gro
   assert.equal(sql(DB, "select count(*) from public.playtime_sessions where status='ended'"), "1")
   assert.equal(sql(DB, "select count(*) from public.playtime_totals where server_group in ('lobby','all') and total_seconds=58"), "2")
 })
+
+test("signed provider aliases keep one site, vote, cooldown and reward per event", async () => {
+  const providers = [
+    ["servers-minecraft", "Minerank", "MineRank.com", "www.minerank.com", "Servers-Minecraft", "servers-minecraft.net"],
+    ["topg", "TopG.org", "TopG", "www.topg.org"],
+    ["mcsl", "MCSL", "Minecraft-Server-List", "Minecraft-Server-List.com", "www.minecraft-server-list.com"]
+  ]
+  for (const [slug, ...names] of providers) {
+    const event = { minecraftUsername: "AliasTester", voteToken: randomUUID(), votedAt: "2026-12-15T12:00:00Z" }
+    const send = (site: string) => post(vote, "/api/vote", { site, ...event }, "test-velocity")
+    const first = await send(names[0])
+    assert.equal(first.rewardQueued, true)
+    assert.equal(first.duplicate, undefined)
+    for (const site of names.slice(1)) {
+      const repeat = await send(site)
+      assert.equal(repeat.duplicate, true, site)
+      assert.equal(repeat.voteId, first.voteId, site)
+    }
+    assert.equal(sql(DB, `
+      select count(*) from public.votes v
+      join public.vote_sites s on s.id = v.site_id
+      join public.reward_queue q on q.source_id = v.id and q.source = 'vote'
+      where v.provider_event_id = '${event.voteToken}' and s.slug = '${slug}'
+        and q.payload->>'vote_site' = s.slug and q.target_server_id = 'lobby-1'
+    `), "1")
+  }
+  assert.equal(sql(DB, "select monthly_votes from public.vote_streaks where minecraft_username='AliasTester'"), "3")
+})

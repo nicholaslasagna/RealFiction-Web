@@ -314,85 +314,82 @@ export const productCategories: Array<{
   { id: "gift-cards", label: "Gift Cards", icon: ChestIcon }
 ]
 
+// Keep the vote board and account receipts aligned with Lobby1's ledger.
+export const voteRewardAmounts: Record<string, number> = {
+  "vote.standard": 250,
+  "vote.milestone.5": 500,
+  "vote.milestone.15": 1000,
+  "vote.milestone.30": 1500,
+  "vote.milestone.75": 2500
+}
+
 export const voteSites = [
   {
     slug: "minecraftservers-org",
     name: "MinecraftServers.org",
     href: "https://minecraftservers.org/vote/558530",
-    reward: "Vote key + streak XP",
     cooldownHours: 24
   },
   {
     slug: "planetminecraft",
     name: "PlanetMinecraft.com",
     href: "https://www.planetminecraft.com/server/real-fiction/vote/",
-    reward: "Vote key + profile points",
     cooldownHours: 24
   },
   {
     slug: "minecraft-mp",
     name: "Minecraft MP",
     href: "https://minecraft-mp.com/server/326865/vote/",
-    reward: "Vote key + daily progress",
     cooldownHours: 24
   },
   {
     slug: "topg",
     name: "TopG",
     href: "https://topg.org/minecraft-servers/server-669450",
-    reward: "Vote key + streak shield",
-    cooldownHours: 24
+    cooldownHours: 6
   },
   {
     slug: "minecraft-menu",
     name: "Minecraft Menu",
     href: "https://minecraft.menu/server-realfiction.4130/vote",
-    reward: "Vote key",
     cooldownHours: 24
   },
   {
     slug: "servers-minecraft",
-    name: "Servers-Minecraft",
-    href: "https://servers-minecraft.net/server-realfiction.40945",
-    reward: "Vote key + monthly score",
+    name: "Minerank",
+    href: "https://www.minerank.com/realfiction",
     cooldownHours: 24
   },
   {
     slug: "minecraft-buzz",
     name: "Minecraft.Buzz",
     href: "https://minecraft.buzz/vote/12880",
-    reward: "Vote key",
     cooldownHours: 24
   },
   {
     slug: "curseforge",
     name: "CurseForge",
     href: "https://www.curseforge.com/servers/minecraft/game/realfiction/vote",
-    reward: "Vote key + cosmetic chance",
     cooldownHours: 24
   },
   {
     slug: "mclist-io",
     name: "mclist.io",
     href: "https://mclist.io/server/65417-realfiction-live-realfiction-minigames-smp-f/vote",
-    reward: "Vote key",
     cooldownHours: 24
   },
   {
     slug: "mcsl",
     name: "MCSL",
     href: "https://minecraft-server-list.com/server/501080/vote/",
-    reward: "Vote key + leaderboard score",
     cooldownHours: 24
   }
-]
+].map((site) => ({ ...site, reward: `$${voteRewardAmounts["vote.standard"]} in-game` }))
 
-export const voteMilestones = [
-  { votes: 5, reward: "Daily bonus key" },
-  { votes: 15, reward: "Profile badge progress" },
-  { votes: 30, reward: "Monthly cosmetic crate" },
-  { votes: 75, reward: "Top voter showcase" }
-]
+export const voteMilestones = [5, 15, 30, 75].map((votes) => ({
+  votes,
+  reward: `$${voteRewardAmounts[`vote.milestone.${votes}`].toLocaleString("en-US")} in-game bonus`
+}))
 
 export const mapEndpoints = [
   {
@@ -581,16 +578,15 @@ export const updates: UpdateEntry[] = [
     date: "2026-05-20",
     type: "Community",
     summary:
-      "Vote sites, streaks, monthly top voters, cooldowns, and reward progress are planned in one flow.",
+      "Track your votes, streak, cooldowns and monthly bonuses in one place.",
     tags: ["Voting", "Rewards", "Leaderboard"],
     body:
-      "Voting now flows through a single per-player progression record. Vote on any partner site, your streak ticks, your monthly count goes up, and milestone rewards queue automatically.",
+      "Each confirmed vote adds $250 to your in-game balance and counts toward the next monthly bonus. Link your Minecraft account before voting so we can deliver your rewards.",
     sections: [
       {
         heading: "Added",
         items: [
-          "Per-player vote streak tracking (current streak, longest streak, monthly count, lifetime count).",
-          "Monthly top voter board on /vote with end-of-month rewards.",
+          "Your current streak and monthly vote count appear on the voting page.",
           "Milestone rewards at 5, 15, 30, and 75 monthly votes — each fires once per month.",
           "Per-site cooldown countdowns so you can tell when the next vote is ready."
         ]
@@ -599,16 +595,15 @@ export const updates: UpdateEntry[] = [
         heading: "Vote sites supported",
         items: [
           "MinecraftServers.org · PlanetMinecraft.com · Minecraft-MP · TopG · Minecraft.Buzz",
-          "CurseForge · mclist.io · MCSL · Minecraft Menu · Servers-Minecraft",
+          "CurseForge · mclist.io · MCSL · Minecraft Menu · Minerank",
           "All sites credit the same streak and the same monthly count."
         ]
       },
       {
         heading: "Notes",
         items: [
-          "You must link your Minecraft account on /account before votes count toward your record.",
-          "Test usernames and PMC dummy votes are filtered out — they won't pad the leaderboard.",
-          "Vote rewards stay cosmetic + minor progression to match the Fair Store Direction policy."
+          "Check your account for the delivery status of each vote and bonus.",
+          "Vote rewards are in-game currency only."
         ]
       }
     ]
