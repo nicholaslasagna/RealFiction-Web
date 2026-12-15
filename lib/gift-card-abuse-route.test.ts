@@ -9,6 +9,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
@@ -23,6 +24,7 @@ sql(DB, `update public.products set active = true where slug in ('gift-card-25',
 
 const ENV = {
   STORE_GIFT_CARDS_ENABLED: "true",
+  STRIPE_GIFT_CARDS_APPROVED: "true",
   GIFT_CARD_CLAIM_PEPPER: "a".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY: "0".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY_VERSION: "1",
@@ -124,9 +126,11 @@ function account() {
 const buy = (recipient: string, ip?: string) =>
   checkout(new Request("https://realfiction.live/api/store/gift-cards/checkout", {
     method: "POST",
-    headers: ip
-      ? { "Content-Type": "application/json", "cf-connecting-ip": ip }
-      : { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...paidCheckoutHeaders,
+      ...(ip ? { "cf-connecting-ip": ip } : {})
+    },
     body: JSON.stringify({
       slug: "gift-card-25", recipientEmail: recipient, senderName: "A",
       sendToSelf: false, checkoutAttemptId: attemptId()
@@ -169,7 +173,7 @@ test("an untrusted X-Forwarded-For is ignored entirely", async () => {
   const user = account()
   await checkout(new Request("https://realfiction.live/api/store/gift-cards/checkout", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.7" },
+    headers: { "Content-Type": "application/json", ...paidCheckoutHeaders, "x-forwarded-for": "198.51.100.7" },
     body: JSON.stringify({
       slug: "gift-card-25", recipientEmail: "f@e.test", senderName: "A",
       sendToSelf: false, checkoutAttemptId: attemptId()

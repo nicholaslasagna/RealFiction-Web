@@ -6,10 +6,13 @@
 import { expect, test } from "@playwright/test"
 
 test.describe("store with gift cards disabled", () => {
-  test("renders the coming-soon card and NO purchase controls", async ({ page }) => {
+  test("explains the pause and existing claims without purchase controls", async ({ page }) => {
     await page.goto("/store")
 
-    await expect(page.getByText("Coming soon")).toBeVisible()
+    await expect(page.getByText("New sales paused")).toBeVisible()
+    await expect(page.getByText(/still claim an existing card/i)).toBeVisible()
+    await expect(page.getByText(/spend available store credit/i)).toBeVisible()
+    await expect(page.getByRole("link", { name: "Gift card terms" }).first()).toHaveAttribute("href", "/legal/gift-cards")
     await expect(page.getByRole("heading", { name: "Gift cards", exact: true })).toBeVisible()
 
     // Nothing that could start a purchase exists in the document.
@@ -57,17 +60,17 @@ test.describe("store with gift cards disabled", () => {
 // The section count, with the feature OFF
 //
 // Counterpart to the enabled-side DOM checks. The count fix must not leak a
-// purchasable-looking number into the Coming Soon state: showing "Gift Cards 9"
+// purchasable-looking number into the paused state: showing "Gift Cards 9"
 // above a panel that says they are not on sale would advertise nine products
 // that cannot be bought.
 // ===========================================================================
 
-test("the DISABLED gift-card section counts 0 and keeps Coming Soon", async ({ page }) => {
+test("the DISABLED gift-card section does not advertise any available amounts", async ({ page }) => {
   await page.goto("/store")
 
   const body = await page.locator("body").innerText()
 
-  expect(body, "Coming soon panel is missing").toMatch(/Coming soon/i)
+  expect(body).toMatch(/New gift card purchases are paused/i)
   expect(body, "a disabled section must not advertise nine denominations").not.toMatch(
     /Gift Cards\s*9\b/
   )

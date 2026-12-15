@@ -13,6 +13,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
@@ -70,6 +71,7 @@ Object.assign(process.env, {
   STRIPE_WEBHOOK_SECRET: "whsec_test_secret_for_signing_only",
   NEXT_PUBLIC_SITE_URL: "https://realfiction.live",
   STORE_GIFT_CARDS_ENABLED: "true",
+  STRIPE_GIFT_CARDS_APPROVED: "true",
   GIFT_CARD_TAX_TREATMENT_REVIEWED: "no_tax_at_sale",
   GIFT_CARD_CLAIM_PEPPER: "a".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY: "0".repeat(64),
@@ -116,7 +118,11 @@ function account(email: string) {
 }
 
 const request = (url: string, body: unknown) =>
-  new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  new Request(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...paidCheckoutHeaders },
+    body: JSON.stringify(body)
+  })
 
 async function signed(event: Record<string, unknown>) {
   const payload = JSON.stringify(event)

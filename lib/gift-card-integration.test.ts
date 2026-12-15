@@ -13,6 +13,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
@@ -100,6 +101,7 @@ Object.assign(process.env, {
   STRIPE_WEBHOOK_SECRET: "whsec_test_secret_for_signing_only",
   NEXT_PUBLIC_SITE_URL: "https://realfiction.live",
   STORE_GIFT_CARDS_ENABLED: "true",
+  STRIPE_GIFT_CARDS_APPROVED: "true",
   GIFT_CARD_TAX_TREATMENT_REVIEWED: "no_tax_at_sale",
   GIFT_CARD_CLAIM_PEPPER: "a".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY: "0".repeat(64),
@@ -137,7 +139,10 @@ function account(email: string) {
 function request(url: string, body: unknown) {
   return new Request(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(url.endsWith("/checkout") ? paidCheckoutHeaders : {})
+    },
     body: JSON.stringify(body)
   })
 }
@@ -172,7 +177,7 @@ const rewardsFor = (u: string) =>
 // THE COMPLETE $25 PATH
 // ===========================================================================
 
-test("gift-card checkout → webhook → issuance → email → claim → store purchase", async () => {
+test("gift-card checkout → sales pause → webhook → issuance → email → claim → store purchase", async (t) => {
   stripe.requests.length = 0
   emails.length = 0
   logLines.length = 0
@@ -213,6 +218,9 @@ test("gift-card checkout → webhook → issuance → email → claim → store 
   )
 
   // ---- 2. Signed paid webhook, through the real handler ------------------
+  // Pausing new sales must preserve in-flight payments and every existing balance.
+  t.after(() => { process.env.STRIPE_GIFT_CARDS_APPROVED = "true" })
+  delete process.env.STRIPE_GIFT_CARDS_APPROVED
   const giftSessionId = stripe.lastSessionId
 
   const unsigned = await stripeWebhook(

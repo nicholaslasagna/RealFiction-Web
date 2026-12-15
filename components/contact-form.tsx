@@ -48,7 +48,7 @@ export function ContactForm() {
   }
 
   return (
-    <form className="grid gap-4" onSubmit={submit}>
+    <form method="post" className="grid gap-4" onSubmit={submit}>
       <div aria-hidden="true" className="absolute left-[-9999px] top-[-9999px] h-0 w-0 overflow-hidden">
         <label>
           Do not fill this field
@@ -93,6 +93,11 @@ export function ContactForm() {
           Please include at least 10 characters so we can help.
         </span>
       </label>
+      <p className="text-sm leading-6 text-muted-foreground">
+        Your contact details and message go to support and may also reach staff through Discord.
+        Leave out passwords, payment details, verification codes and private gift links.
+        {" "}<a href="/privacy" className="text-amber-200 underline">Privacy Policy</a>
+      </p>
       <Button className="w-full md:w-fit" type="submit" disabled={sending}>
         <Send className="h-4 w-4" />
         {sending ? "Sending…" : "Send request"}

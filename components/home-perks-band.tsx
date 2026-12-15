@@ -70,7 +70,7 @@ const PERKS: Perk[] = [
     label: "Gift cards",
     icon: ChestIcon,
     category: "gift-cards",
-    blurb: "Send store credit by email. Gift cards have a separate checkout and cannot be purchased with store credit."
+    blurb: "Check the store for gift card availability. Use the private link in your email to claim an existing card."
   }
 ]
 

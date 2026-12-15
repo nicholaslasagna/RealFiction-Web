@@ -236,7 +236,7 @@ export function AccountAuthCard() {
             </p>
           </div>
 
-          <form className="mt-7 grid gap-5" onSubmit={submit}>
+          <form method="post" className="mt-7 grid gap-5" onSubmit={submit}>
             <label className="grid gap-2 text-sm font-bold text-slate-100">
               Email
               <span className="relative">
@@ -310,11 +310,7 @@ export function AccountAuthCard() {
                   />
                 </span>
                 <span className="text-xs font-normal text-muted-foreground">
-                  You must be {MINIMUM_AGE} or older. Your date of birth is only used for this check and is not stored. See our{" "}
-                  <Link className="underline hover:text-amber-100" href="/privacy">
-                    Privacy Policy
-                  </Link>
-                  .
+                  You must be {MINIMUM_AGE} or older. This age check runs in your browser. We do not store your birth date.
                 </span>
               </label>
             ) : null}
@@ -326,6 +322,14 @@ export function AccountAuthCard() {
               </div>
             </div>
 
+            {mode === "signup" ? (
+              <p className="text-sm leading-6 text-muted-foreground">
+                By creating an account you agree to the{" "}
+                <Link className="underline text-amber-200" href="/terms">Terms &amp; Refund Policy</Link>.
+                {" "}Read the <Link className="underline text-amber-200" href="/privacy">Privacy Policy</Link>
+                {" "}to learn how we use your information.
+              </p>
+            ) : null}
             <Button className="h-12 w-full text-base" disabled={busy || (cloudflareCheckEnabled && !captchaToken)} type="submit">
               <Fingerprint className="h-4 w-4" />
               {busy
@@ -472,7 +476,7 @@ function MfaPanel({
         Enter the 6-digit code from your authenticator app to finish signing in.
       </p>
 
-      <form className="mt-6 grid gap-4" onSubmit={onSubmit}>
+      <form method="post" className="mt-6 grid gap-4" onSubmit={onSubmit}>
         <Input
           autoComplete="one-time-code"
           className="h-14 text-center font-mono text-2xl tracking-[0.5em]"

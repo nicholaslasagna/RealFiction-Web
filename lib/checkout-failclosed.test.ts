@@ -7,6 +7,7 @@
 import assert from "node:assert/strict"
 import { register } from "node:module"
 import { mock, test } from "node:test"
+import { paidCheckoutHeaders, refusedCheckoutHeaders } from "../tests/support/checkout-headers.ts"
 
 // Teach Node the "@/..." alias so the real route module can be imported.
 register("./test-alias-hook.mjs", import.meta.url)
@@ -196,10 +197,10 @@ process.env.STRIPE_WEBHOOK_SECRET = "whsec_fixture"
 
 const { POST } = await import("../app/api/store/checkout/route.ts")
 
-function checkoutRequest(body: Record<string, unknown>) {
+function checkoutRequest(body: Record<string, unknown>, headers: Record<string, string> = paidCheckoutHeaders) {
   return new Request("https://realfiction.live/api/store/checkout", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body)
   })
 }
@@ -493,6 +494,19 @@ function reset() {
   calls.enqueueConfirmation = 0
 }
 
+for (const [reason, headers] of refusedCheckoutHeaders) {
+  test(`ordinary and mixed checkouts refuse ${reason} before claiming an attempt or reserving money`, async () => {
+    for (const applyStoreCredit of [false, true]) {
+      reset()
+      creditBalanceCents = 200 // leaves a Stripe charge when applied to the $4.99 cart
+      const before = { ...calls }
+      const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit }, headers))
+      assert.equal(response.status, 403)
+      assert.deepEqual(calls, before)
+    }
+  })
+}
+
 test("a PARTIALLY credit-funded cart still creates one Stripe Session", async () => {
   reset()
   creditBalanceCents = 500 // covers part of the 499? no — cart is 499, so use less
@@ -509,11 +523,11 @@ test("a PARTIALLY credit-funded cart still creates one Stripe Session", async ()
   void response
 })
 
-test("a FULLY credit-funded valid cart creates zero Stripe Sessions and fulfils once", async () => {
+test("a FULLY credit-funded valid cart fulfils once without country or confirmation headers", async () => {
   reset()
   creditBalanceCents = 10_000 // more than the 499 cart
 
-  const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit: true }))
+  const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit: true }, {}))
   const body = (await response.json()) as { completed?: boolean; orderId?: string }
 
   assert.equal(response.status, 200)

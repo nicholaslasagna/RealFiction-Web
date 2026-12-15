@@ -17,6 +17,10 @@ import { escapeHtml, formatMoney } from "./templates"
 
 const NO_EXPIRY = "Your balance never expires. There are no inactivity, maintenance, or service fees."
 const CASH_DISCLAIMER = "Not redeemable for cash except where required by law."
+const DELIVERY_NOTE = "The recipient gets a separate email with a private claim link. Please allow a few minutes for delivery."
+const CLAIM_NOTE = "Opening the link does not claim it. Sign in to your RealFiction account, verify the email address that received the card and select Claim gift card. If you need to sign in first, reopen the link afterward."
+const USE_NOTE = "You must be at least 18 to claim this card. Link a verified Minecraft account to spend credit on eligible lobby cosmetics and perks. Credit cannot be used to buy another gift card."
+const REFUND_NOTE = "An unclaimed gift card can be refunded in full. Contact support to review a refund after a card has been claimed."
 
 /**
  * Removes the control characters that let a sender break out of a plain-text
@@ -137,14 +141,13 @@ export function buildGiftCardPurchaseEmail(data: GiftCardPurchaseEmail) {
     `From: ${plainText(data.senderName, SENDER_NAME_MAX) || "RealFiction"}`,
     `Reference: ${data.publicRef}`,
     "",
-    "The delivery email has already been sent. It contains a private claim link —",
-    "we do not include it here, so this message is safe to keep or forward.",
+    DELIVERY_NOTE,
     "",
     NO_EXPIRY,
     CASH_DISCLAIMER,
     "",
-    "Refunds: an unclaimed gift card can be refunded in full. Once it has been",
-    "claimed and any of the balance spent, a refund needs a support review.",
+    REFUND_NOTE,
+    `Gift card terms: ${data.siteUrl}/legal/gift-cards`,
     "",
     `Your orders: ${data.siteUrl}/account`,
     `Questions? ${data.supportEmail}`
@@ -156,9 +159,9 @@ export function buildGiftCardPurchaseEmail(data: GiftCardPurchaseEmail) {
      <p>Sent to: <strong>${escapeHtml(to)}</strong></p>
      <p>From: ${escapeHtml(plainText(data.senderName, SENDER_NAME_MAX) || "RealFiction")}</p>
      <p style="color:#9db3c4;font-size:13px;">Reference ${escapeHtml(data.publicRef)}</p>
-     <p>The delivery email has already been sent. It contains a private claim link — we do not include it here, so this message is safe to keep or forward.</p>
+     <p>${escapeHtml(DELIVERY_NOTE)}</p>
      <p style="color:#9db3c4;font-size:13px;">${escapeHtml(NO_EXPIRY)}<br>${escapeHtml(CASH_DISCLAIMER)}</p>
-     <p style="color:#9db3c4;font-size:13px;">Refunds: an unclaimed gift card can be refunded in full. Once it has been claimed and any of the balance spent, a refund needs a support review.</p>
+     <p style="color:#9db3c4;font-size:13px;">${escapeHtml(REFUND_NOTE)} <a href="${escapeHtml(data.siteUrl)}/legal/gift-cards" style="color:#ffd479;">Gift card terms</a></p>
      <p><a href="${escapeHtml(data.siteUrl)}/account" style="color:#ffd479;">Your orders</a></p>
      <p style="color:#9db3c4;font-size:13px;">Questions? ${escapeHtml(data.supportEmail)}</p>`
   )
@@ -192,14 +195,12 @@ export function buildGiftCardDeliveryEmail(data: GiftCardDeliveryEmail) {
     "Claim it here:",
     data.claimUrl,
     "",
-    "Opening the link does not claim it. You will sign in, see the amount, and",
-    "confirm — nothing is added to your balance until you do.",
+    CLAIM_NOTE,
     "",
-    "Keep this link private. Anyone who has it can claim the card.",
+    "Keep this link private.",
     "",
-    "Your balance can be spent on ranks, cosmetics, pets, particles, username",
-    "colors, and lobby perks in the RealFiction store. It cannot be used to buy",
-    "another gift card.",
+    USE_NOTE,
+    `Gift card terms: ${data.siteUrl}/legal/gift-cards`,
     "",
     NO_EXPIRY,
     CASH_DISCLAIMER,
@@ -217,9 +218,9 @@ export function buildGiftCardDeliveryEmail(data: GiftCardDeliveryEmail) {
          Claim your gift card
        </a>
      </p>
-     <p style="color:#9db3c4;font-size:13px;">Opening the link does not claim it. You will sign in, see the amount, and confirm — nothing is added to your balance until you do.</p>
-     <p style="color:#ffb4b4;font-size:13px;"><strong>Keep this link private.</strong> Anyone who has it can claim the card.</p>
-     <p style="color:#9db3c4;font-size:13px;">Your balance can be spent on ranks, cosmetics, pets, particles, username colors, and lobby perks in the RealFiction store. It cannot be used to buy another gift card.</p>
+     <p style="color:#9db3c4;font-size:13px;">${escapeHtml(CLAIM_NOTE)}</p>
+     <p style="color:#ffb4b4;font-size:13px;"><strong>Keep this link private.</strong></p>
+     <p style="color:#9db3c4;font-size:13px;">${escapeHtml(USE_NOTE)} <a href="${escapeHtml(data.siteUrl)}/legal/gift-cards" style="color:#ffd479;">Gift card terms</a></p>
      <p style="color:#9db3c4;font-size:13px;">${escapeHtml(NO_EXPIRY)}<br>${escapeHtml(CASH_DISCLAIMER)}</p>
      <p style="color:#9db3c4;font-size:13px;">Questions? ${escapeHtml(data.supportEmail)}</p>`
   )

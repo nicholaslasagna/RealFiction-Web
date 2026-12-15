@@ -25,6 +25,7 @@ const FORBIDDEN = [
 async function stubCheckout(page: Page, response: { status: number; body: unknown }) {
   const captured: { body: unknown }[] = []
   await page.route("**/api/store/gift-cards/checkout", async (route) => {
+    expect(route.request().headers()["x-rf-purchase-confirmation"]).toBe("us-adult-v1")
     captured.push({ body: route.request().postDataJSON() })
     await route.fulfill({
       status: response.status,
@@ -93,6 +94,8 @@ test.describe("gift-card purchase form", () => {
     })
 
     const group = await giftSection(page)
+    await expect(page.getByRole("button", { name: /buy .* gift card/i })).toBeDisabled()
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await group.getByRole("radio", { name: "$25.00" }).click()
     await page.getByLabel(/recipient email/i).fill("friend@example.com")
     await page.getByLabel(/your name/i).fill("Nicholas")
@@ -123,6 +126,7 @@ test.describe("gift-card purchase form", () => {
     })
 
     await page.goto("/store")
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await page.getByLabel(/send it to me/i).check()
     // The recipient field is removed entirely when sending to self.
     await expect(page.getByLabel(/recipient email/i)).toHaveCount(0)
@@ -162,6 +166,7 @@ test.describe("gift-card purchase form", () => {
     )
 
     await page.goto("/store")
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await page.getByLabel(/recipient email/i).fill("friend@example.com")
     // By ROLE+TYPE, not by name: the accessible name deliberately changes to
     // "Starting checkout…" while submitting, so a name-based locator stops
@@ -186,6 +191,7 @@ test.describe("gift-card purchase form", () => {
     await stubCheckout(page, { status: 502, body: { error: "We could not start that checkout. Nothing has been charged." } })
 
     await page.goto("/store")
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await page.getByLabel(/recipient email/i).fill("friend@example.com")
     await page.getByLabel(/your name/i).fill("Nicholas")
     await page.getByRole("button", { name: /buy .* gift card/i }).click()
@@ -205,6 +211,7 @@ test.describe("gift-card purchase form", () => {
     })
     await page.goto("/store")
     const recipient = page.getByLabel(/recipient email/i)
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     const buy = page.getByRole("button", { name: /buy .* gift card/i })
     for (const address of ["one@example.test", "one@example.test", "two@example.test"]) {
       await recipient.fill(address)
@@ -223,6 +230,7 @@ test.describe("gift-card purchase form", () => {
     await page.route("**/api/store/gift-cards/checkout", (route) => route.abort("failed"))
 
     await page.goto("/store")
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await page.getByLabel(/recipient email/i).fill("friend@example.com")
     await page.getByRole("button", { name: /buy .* gift card/i }).click()
 
@@ -234,6 +242,7 @@ test.describe("gift-card purchase form", () => {
 
     // A family emoji is ONE user-perceived character and eight UTF-16 units.
     // Counting `.length` would reject a short name.
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await page.getByLabel(/your name/i).fill("👨‍👩‍👧 Nick")
     await expect(page.getByText(/6\s*\/\s*60 characters/)).toBeVisible()
 
@@ -247,6 +256,7 @@ test.describe("gift-card purchase form", () => {
 
   test("the message limit disables submission until corrected", async ({ page }) => {
     await page.goto("/store")
+    await page.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
     await page.getByLabel(/message/i).fill("m".repeat(501))
     await expect(page.getByText(/501\s*\/\s*500 characters/)).toBeVisible()
     await expect(page.getByRole("button", { name: /buy .* gift card/i })).toBeDisabled()
@@ -257,7 +267,7 @@ test.describe("gift-card purchase form", () => {
 
   test("the terms link works from the form", async ({ page }) => {
     await page.goto("/store")
-    await page.getByRole("link", { name: /gift card terms/i }).click()
+    await page.locator("form").getByRole("link", { name: /gift card terms/i }).click()
     await expect(page).toHaveURL(/\/legal\/gift-cards$/)
     await expect(page.getByRole("heading", { name: "Gift Card Terms", exact: true })).toBeVisible()
   })

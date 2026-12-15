@@ -1049,7 +1049,8 @@ select {
   font-family: "rf-light", sans-serif;
   font-size: 13px;
   color: rgb(196, 196, 196);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   transition: color 150ms ease;
 }
 .rf-footer .legal-links a:hover {

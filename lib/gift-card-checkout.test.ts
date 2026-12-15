@@ -209,6 +209,7 @@ const READY = { cryptoConfigured: true, stripeConfigured: true }
 
 const FULL_ENV = {
   STORE_GIFT_CARDS_ENABLED: "true",
+  STRIPE_GIFT_CARDS_APPROVED: "true",
   RESEND_API_KEY: "resend-value",
   EMAIL_FROM: "RealFiction <orders@realfiction.live>"
 }
@@ -219,6 +220,15 @@ const REVIEWED = {
   GIFT_CARD_TAX_TREATMENT_REVIEWED: "no_tax_at_sale",
   ABUSE_SUBJECT_PEPPER: "test-pepper-not-a-secret"
 }
+
+test("the legacy sale switch and working credentials cannot substitute for approval", () => {
+  for (const value of [undefined, "", "false", "1", "yes", "TRUE", "true "]) {
+    const config = { ...REVIEWED, STRIPE_GIFT_CARDS_APPROVED: value }
+    assert.deepEqual(evaluateGiftCardAvailability(config, READY), {
+      available: false, reason: "gift_card_approval_missing"
+    })
+  }
+})
 
 test("an unavailable payment path keeps the gift card form closed", () => {
   const result = evaluateGiftCardAvailability(REVIEWED, { ...READY, stripeConfigured: false })
@@ -296,6 +306,7 @@ test("EVERY requirement is individually load-bearing", () => {
   // catches a future requirement being added to the route but not to the gate.
   const required = [
     "STORE_GIFT_CARDS_ENABLED",
+    "STRIPE_GIFT_CARDS_APPROVED",
     "RESEND_API_KEY",
     "EMAIL_FROM",
     "GIFT_CARD_TAX_TREATMENT_REVIEWED",

@@ -19,6 +19,7 @@ import {
   isPayPalConfigured,
   isStripeConfigured
 } from "@/lib/payments"
+import { paidCheckoutError } from "@/lib/store/purchase-eligibility"
 import { safeJsonError } from "@/lib/security"
 import { checkSameOrigin } from "@/lib/auth/same-origin"
 import { computeCreditApplication } from "@/lib/store-credit"
@@ -176,6 +177,9 @@ export async function POST(request: Request) {
     // only then, so a fully-credit-covered order completes even if Stripe/PayPal
     // aren't configured.
     if (dueCents > 0) {
+      // Decide from the authoritative balance, never the browser's estimate.
+      const eligibilityError = paidCheckoutError(request)
+      if (eligibilityError) return safeJsonError(eligibilityError, 403)
       if (parsed.data.provider === "stripe" && !isStripeConfigured(process.env, request.url)) {
         return safeJsonError("Card payments are not ready yet.", 503)
       }

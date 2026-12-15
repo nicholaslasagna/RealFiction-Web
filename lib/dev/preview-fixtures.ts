@@ -17,8 +17,8 @@ import type { EntitlementView } from "@/lib/store/access-view"
 const VIP = "realvip-3m"
 const SUPPORTER = "real-supporter-3m"
 
-const SEP_2026 = "2026-09-18T12:00:00.000Z"
-const DEC_2026 = "2026-12-18T12:00:00.000Z"
+const SEP_2099 = "2099-09-18T12:00:00.000Z"
+const DEC_2099 = "2099-12-18T12:00:00.000Z"
 const LAST_MONTH = "2026-07-05T12:00:00.000Z"
 
 type StoreFixture = {
@@ -216,19 +216,19 @@ export const PREVIEW_STATES = {
   "active-realvip": {
     surface: "store",
     title: "Active RealVIP",
-    note: "Access until September 18, 2026. Selecting a duration projects the extension.",
+    note: "An existing rank stays active while new sales are paused.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
-    entitlements: [{ productId: "realvip", expiresAt: SEP_2026 }]
+    entitlements: [{ productId: "realvip", expiresAt: SEP_2099 }]
   },
 
   "active-realsupporter": {
     surface: "store",
     title: "Active RealSupporter",
-    note: "RealSupporter active, RealVIP NOT active — the two are independent products.",
+    note: "RealSupporter is active. Neither rank can be purchased.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
-    entitlements: [{ productId: "realsupporter", expiresAt: SEP_2026 }]
+    entitlements: [{ productId: "realsupporter", expiresAt: SEP_2099 }]
   },
 
   "active-cosmetic": {
@@ -237,16 +237,25 @@ export const PREVIEW_STATES = {
     note: "Particle Vault active; everything else unaffected.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
-    entitlements: [{ productId: "particle_vault", expiresAt: SEP_2026 }]
+    entitlements: [{ productId: "particle_vault", expiresAt: SEP_2099 }]
   },
 
   "expired-realvip": {
     surface: "store",
     title: "Expired RealVIP",
-    note: "Lapsed access reads as expired, and a new purchase starts from today, not the old date.",
+    note: "A lapsed rank stays unavailable while new sales are paused.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
     entitlements: [{ productId: "realvip", expiresAt: LAST_MONTH }]
+  },
+
+  "expired-cosmetic": {
+    surface: "store",
+    title: "Expired Particle Vault",
+    note: "The next term starts from today.",
+    signedIn: true,
+    linkedUsername: "LittleNicholas",
+    entitlements: [{ productId: "particle_vault", expiresAt: LAST_MONTH }]
   },
 
   "stacked-renewals": {
@@ -256,8 +265,8 @@ export const PREVIEW_STATES = {
     signedIn: true,
     linkedUsername: "LittleNicholas",
     entitlements: [
-      { productId: "realvip", expiresAt: SEP_2026 },
-      { productId: "realvip", expiresAt: DEC_2026 }
+      { productId: "particle_vault", expiresAt: SEP_2099 },
+      { productId: "particle_vault", expiresAt: DEC_2099 }
     ]
   },
 

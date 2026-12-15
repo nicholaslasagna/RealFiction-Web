@@ -9,6 +9,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { GiftCardPurchaseForm } from "@/components/gift-card/purchase-form"
 import { Badge } from "@/components/ui/badge"
+import { PurchaseConfirmation } from "@/components/store/purchase-confirmation"
+import { PURCHASE_CONFIRMATION } from "@/lib/store/purchase-eligibility"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -69,10 +71,10 @@ export function Storefront({
   /** Real expiry dates, server-resolved. Never inferred from a duration. */
   entitlements?: EntitlementView[]
   /**
-   * Server-resolved. True only when the feature flag, the gift-card
+   * Server-resolved. True only when Stripe approval, the feature flag, gift-card
    * cryptographic keys, the email configuration, AND the reviewed tax treatment
    * are all present. Defaults false so a caller that forgets to pass it renders
-   * the coming-soon card rather than a purchase form.
+   * the paused notice.
    */
   giftCardsEnabled?: boolean
   buyerEmail?: string | null
@@ -86,6 +88,7 @@ export function Storefront({
   const [applyCredit, setApplyCredit] = useState(false)
   const [storeCreditCents, setStoreCreditCents] = useState(0)
   const [checkoutState, setCheckoutState] = useState<string | null>(null)
+  const [purchaseConfirmed, setPurchaseConfirmed] = useState(false)
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   // Identity of the CURRENT checkout intent. Cleared whenever the cart changes,
   // so a different cart can never reuse a previous attempt id.
@@ -165,7 +168,7 @@ export function Storefront({
   const creditLimited = applyCredit && creditAvailable && !fullCredit && total > 0 && creditToApply < storeCreditCents
   const deliveryReady = Boolean(linkedUsername?.trim())
   const hasPayableCart = cartLines.length > 0 && total > 0
-  const canCheckout = signedIn && hasPayableCart && deliveryReady && (fullCredit || dueCents >= STRIPE_USD_MINIMUM_CENTS)
+  const canCheckout = signedIn && hasPayableCart && deliveryReady && (fullCredit || (purchaseConfirmed && dueCents >= STRIPE_USD_MINIMUM_CENTS))
 
   // Persist only the cart shape. Never send a username or a credit amount.
   const clientCartKey = useMemo(
@@ -265,7 +268,7 @@ export function Storefront({
     try {
       const response = await fetch("/api/store/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(!fullCredit && purchaseConfirmed ? PURCHASE_CONFIRMATION : {}) },
         body: JSON.stringify({
           provider,
           checkoutAttemptId,
@@ -386,10 +389,12 @@ export function Storefront({
                 ) : isGiftCards ? (
                   <Card className="minecraft-card">
                     <CardContent className="flex flex-col items-start gap-3 py-8">
-                      <Badge variant="outline">Coming soon</Badge>
+                      <Badge variant="outline">New sales paused</Badge>
                       <CardTitle className="display-font text-xl">Gift cards</CardTitle>
                       <p className="max-w-prose text-sm leading-6 text-muted-foreground">
-                        Email gift cards are currently unavailable. Purchases in the cart go to your linked Minecraft account.
+                        New gift card purchases are paused. You can still claim an existing card using the
+                        private link in your email and spend available store credit on eligible products.{" "}
+                        <a className="underline hover:text-amber-100" href="/legal/gift-cards">Gift card terms</a>
                       </p>
                     </CardContent>
                   </Card>
@@ -548,6 +553,16 @@ export function Storefront({
               )}
             </div>
 
+            <p className="text-xs leading-5 text-muted-foreground">
+              One-time purchase in USD. Access ends after the term shown. By ordering you agree to the{" "}
+              <Link href="/terms" className="text-amber-200 underline">Terms &amp; Refund Policy</Link>.
+              {" "}See our <Link href="/privacy" className="text-amber-200 underline">Privacy Policy</Link>.
+              {" "}Stripe processes any payment due after store credit.
+            </p>
+            {signedIn && deliveryReady && hasPayableCart && !fullCredit ? (
+              <PurchaseConfirmation confirmed={purchaseConfirmed} onConfirm={setPurchaseConfirmed} busy={checkoutBusy} />
+            ) : null}
+
             {!signedIn ? (
               <Button asChild className="w-full">
                 <Link href="/account">Sign in to checkout</Link>
@@ -620,24 +635,6 @@ export function Storefront({
               </p>
             ) : null}
 
-            {/* Legal + processor disclosure — kept short, honest, and
-                linked out for the full rules so we cover what's required
-                for an online store while staying readable. Accepted methods
-                are shown on the checkout buttons above. */}
-            <p className="border-t border-border pt-4 text-[11px] leading-5 text-muted-foreground">
-              Cosmetic items only — no gameplay advantages. By placing an order you agree to
-              our{" "}
-              <Link href="/terms" className="text-amber-200 underline-offset-2 hover:underline">
-                Terms &amp; Refund Policy
-              </Link>{" "}
-              and{" "}
-              <Link href="/privacy" className="text-amber-200 underline-offset-2 hover:underline">
-                Privacy Policy
-              </Link>
-              . Prices in USD. Payments are securely processed by{" "}
-              <span className="font-semibold text-slate-200">Stripe</span>. RealFiction never
-              stores your card details.
-            </p>
           </CardContent>
         </Card>
       </aside>

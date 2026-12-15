@@ -129,7 +129,7 @@ function EmailSection({ currentEmail }: { currentEmail: string }) {
       <p className="mb-4 text-sm text-muted-foreground">
         Current: <span className="font-semibold text-slate-200">{currentEmail}</span>
       </p>
-      <form className="grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={submit}>
+      <form method="post" className="grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={submit}>
         <Input
           autoComplete="email"
           className="h-12 border-white/10 bg-white/[0.035]"
@@ -186,7 +186,7 @@ function PasswordSection() {
       title="Password"
       description="Set a new password for your account."
     >
-      <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
+      <form method="post" className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
         <Input
           autoComplete="new-password"
           className="h-12 border-white/10 bg-white/[0.035]"
@@ -370,7 +370,7 @@ function TwoFactorSection() {
               Manual key: <span className="font-mono text-slate-200">{secret}</span>
             </p>
           ) : null}
-          <form className="grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={verifyEnroll}>
+          <form method="post" className="grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={verifyEnroll}>
             <Input
               autoComplete="one-time-code"
               className="h-12 border-white/10 bg-white/[0.035] text-center font-mono text-lg tracking-[0.4em]"

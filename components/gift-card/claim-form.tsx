@@ -20,7 +20,7 @@ const MESSAGES: Record<Outcome, string> = {
   claimed: "Added to your store credit.",
   already_claimed_by_you: "You have already claimed this gift card.",
   invalid_or_unavailable:
-    "This gift card link is not valid, or it has already been used. If someone sent it to you recently, check the most recent email — a resent card replaces the previous link.",
+    "This gift card link is not valid, or it has already been used. If you received a replacement link, use the most recent email.",
   wrong_recipient:
     "This gift card was sent to a different email address. Sign in with that address to claim it.",
   email_not_verified: "Please verify your email address first, then come back to this page.",
@@ -155,12 +155,18 @@ export function GiftCardClaimForm() {
 
       {hasSecret && !succeeded ? (
         <div className="mt-6">
-          <Button onClick={claim} disabled={submitting} aria-busy={submitting}>
+          <p className="mb-3 text-sm leading-6 text-muted-foreground">
+            You must be at least 18 and verify the email address that received the card. If you need
+            to sign in, reopen your private email link afterward. Spending credit requires a linked,
+            verified Minecraft account.
+          </p>
+          <Button type="button" onClick={claim} disabled={submitting} aria-busy={submitting}>
             {submitting ? "Claiming…" : "Claim gift card"}
           </Button>
           <p className="mt-3 text-xs leading-5 text-muted-foreground">
             Your balance never expires and there are no fees. Gift card credit cannot be used to buy
-            another gift card, and is not redeemable for cash except where required by law.
+            another gift card, and is not redeemable for cash except where required by law.{" "}
+            <a className="underline" href="/legal/gift-cards">Gift card terms</a>
           </p>
         </div>
       ) : null}

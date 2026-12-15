@@ -25,6 +25,24 @@ Use [Stripe setup](STRIPE_SETUP.md) for the event list and failure handling.
   disabled pending review of stored-value rules, tax treatment, claim encryption,
   abuse limits, email delivery and reversals. See `lib/gift-card/checkout-policy.ts`.
   Existing claims and refunds still need their original keys and records.
+  Keep `STRIPE_GIFT_CARDS_APPROVED` unset or false until Stripe has confirmed
+  this merchant's program. Document coverage and any conditions privately.
+  This extra flag gates new sales only. It does not replace the existing
+  `STORE_GIFT_CARDS_ENABLED`, tax, mail, encryption and abuse checks.
+- The network is for players aged 13 and up. Site accounts and orders are 18+.
+  New payments require a US connection and the buyer's confirmation of age,
+  US residency and current location. Full-credit redemption is unaffected.
+  Keep the Worker as the only public entry point. It overwrites the country
+  header with the value derived from Cloudflare request metadata before
+  routing. A bare Next.js server must never be public or trust these headers.
+  Direct local requests without a Worker country fail closed on new payments.
+  Browser confirmation is a declaration, not identity verification.
+- Review [Stripe business restrictions](https://stripe.com/legal/restricted-businesses),
+  [state registrations](https://docs.stripe.com/tax/registering) and product
+  tax treatment for card, mixed and credit-only sales with qualified advisers.
+  A working payment or an active tax settings page does not establish coverage.
+  Check gift refunds, small balance rights and unclaimed property before
+  closing an account. Preserve proof of purchase and outstanding balances.
 
 ## 2. Validate an isolated deployment
 

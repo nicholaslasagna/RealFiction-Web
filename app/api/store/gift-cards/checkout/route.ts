@@ -22,6 +22,7 @@
 
 import { getAuthenticatedUser } from "@/lib/supabase/server"
 import { CHECKOUT_ATTEMPT_TTL_SECONDS, isAttemptActive, isSessionReusable } from "@/lib/checkout-guard"
+import { paidCheckoutError } from "@/lib/store/purchase-eligibility"
 import { safeJsonError } from "@/lib/security"
 import { checkSameOrigin } from "@/lib/auth/same-origin"
 import {
@@ -121,6 +122,9 @@ export async function POST(request: Request) {
   if (!parsed.ok) {
     return safeJsonError(parsed.rejection.message, parsed.rejection.status)
   }
+
+  const eligibilityError = paidCheckoutError(request)
+  if (eligibilityError) return safeJsonError(eligibilityError, 403)
 
   const intent = parsed.intent
 

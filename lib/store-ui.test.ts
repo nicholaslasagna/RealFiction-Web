@@ -133,8 +133,11 @@ test("no ownership wording survives that the product model cannot support", () =
 
 // -- Gift cards ---------------------------------------------------------------
 
-test("gift cards render as coming soon with no purchase control", () => {
-  assert.match(storefront, /Coming soon/)
+test("paused gift sales retain claims, credit and a link to the terms", () => {
+  assert.match(storefront, /New gift card purchases are paused/)
+  assert.match(storefront, /claim an existing card/)
+  assert.match(storefront, /spend available store credit/)
+  assert.match(storefront, /href="\/legal\/gift-cards"/)
   assert.ok(!/gift-card-\d+/.test(storefront), "a gift-card slug is exposed to the client")
 })
 
