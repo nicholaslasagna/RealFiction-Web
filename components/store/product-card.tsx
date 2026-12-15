@@ -18,12 +18,13 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardTitle } from "@/components/ui/card"
 import { STORE_BANNER_HEIGHT, STORE_BANNER_WIDTH, type StoreProduct } from "@/lib/data"
 import {
+  deliveryPermission,
   DURATION_LABEL,
   effectiveMonthlyCents,
   savingsPercent,
   type CatalogPrice
 } from "@/lib/store/catalog"
-import { accessStateFor, projectionSentence, type EntitlementView } from "@/lib/store/access-view"
+import { accessStateFor, projectionSentence, TERM_DAYS, type EntitlementView } from "@/lib/store/access-view"
 import { getProduct } from "@/lib/store/catalog"
 import { cn, formatCurrency } from "@/lib/utils"
 
@@ -45,10 +46,25 @@ export function ProductCard({
   const catalogProduct = getProduct(product.id)
   const selected = product.prices.find((price) => price.slug === selectedSlug) ?? product.prices[0]
   const access = accessStateFor(product.id, entitlements)
-  const currentExpiry = access.kind === "active" ? access.expiresAt : null
-  const projection = signedIn
-    ? projectionSentence(currentExpiry, selected.months, DURATION_LABEL[selected.months])
-    : null
+  const held = access.kind === "active" ||
+    entitlements.some((row) => row.productId === product.id && row.expiresAt === null)
+  if (held || !deliveryPermission(product.id)) {
+    return (
+      <Card className="minecraft-card flex flex-col overflow-hidden">
+        {product.banner ? (
+          <Image alt="" src={product.banner} width={STORE_BANNER_WIDTH} height={STORE_BANNER_HEIGHT}
+            className="h-auto w-full border-b border-white/10" />
+        ) : null}
+        <CardContent className="space-y-3 pt-4">
+          <CardTitle className="display-font text-xl">{product.name}</CardTitle>
+          <Badge>{held ? "Already active" : "Sales paused"}</Badge>
+          {access.kind !== "none" ? <p className="text-sm">{access.label}</p> : null}
+          <p className="text-sm leading-6 text-muted-foreground">{product.description}</p>
+        </CardContent>
+      </Card>
+    )
+  }
+  const projection = signedIn ? projectionSentence(selected.months) : null
 
   const groupId = `duration-${product.id}`
 
@@ -75,12 +91,7 @@ export function ProductCard({
 
         {/* Access the customer already holds, from the server. */}
         {signedIn && access.kind !== "none" ? (
-          <p
-            className={cn(
-              "text-sm font-semibold",
-              access.kind === "active" ? "text-emerald-200" : "text-amber-200"
-            )}
-          >
+          <p className="text-sm font-semibold text-amber-200">
             {access.label}
           </p>
         ) : null}
@@ -111,7 +122,7 @@ export function ProductCard({
             </div>
           ))}
           <div className="mt-1 text-muted-foreground">
-            Adds {DURATION_LABEL[selected.months]} to your {product.name} access.
+            {TERM_DAYS[selected.months]} days of {product.name} access.
           </div>
           {projection ? (
             <p className="mt-2 text-emerald-200" aria-live="polite">
@@ -126,7 +137,7 @@ export function ProductCard({
           </p>
         ) : catalogProduct ? (
           <p className="text-xs text-muted-foreground">
-            Lobbies, hubs, and event spaces only — never survival, Factions, PvP, or BedWars.
+            Available in the lobby only.
           </p>
         ) : null}
 

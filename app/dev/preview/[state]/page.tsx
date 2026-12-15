@@ -17,7 +17,8 @@ import { notFound } from "next/navigation"
 import { Storefront } from "@/components/storefront"
 import { FairPlayPromise } from "@/components/store/fair-play"
 import { OrderHistoryPreview } from "@/components/dev/order-history-preview"
-import { GiftCardCodes } from "@/components/gift-card-codes"
+import { GiftCardUpdates } from "@/components/account/gift-card-updates"
+import { purchaserUpdates } from "@/lib/gift-card/customer-state"
 import { AccountLinkCard } from "@/components/account-link-card"
 import { AccountEconomyCard, CashRedemptionPanel, CreditHoldNotice } from "@/components/account-economy-card"
 import { PREVIEW_STATES, type PreviewStateId } from "@/lib/dev/preview-fixtures"
@@ -55,7 +56,7 @@ export default async function PreviewPage({ params }: { params: Promise<{ state:
 
       {fixture.surface === "refunds" ? (
         <div className="space-y-6">
-          <GiftCardCodes cards={fixture.cards} />
+          <GiftCardUpdates updates={purchaserUpdates(fixture.cards)} />
           {fixture.hold ? <CreditHoldNotice {...fixture.hold} /> : null}
           {fixture.cashRedemption ? (
             <CashRedemptionPanel

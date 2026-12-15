@@ -1,3 +1,4 @@
+import { prepareDelivery } from "@/lib/store/delivery-policy"
 import {
   buildCartFingerprint,
   checkAttemptBinding,
@@ -21,7 +22,6 @@ import {
 import { safeJsonError } from "@/lib/security"
 import { checkSameOrigin } from "@/lib/auth/same-origin"
 import { computeCreditApplication } from "@/lib/store-credit"
-import { resolveDeliveryTarget } from "@/lib/store-delivery"
 import { getAuthenticatedUser } from "@/lib/supabase/server"
 import {
   attachCheckoutAttemptOrder,
@@ -74,38 +74,27 @@ export async function POST(request: Request) {
     return safeJsonError(buyerEmail.message, buyerEmail.status)
   }
 
-  const isGift = parsed.data.isGift === true
-  const giftRecipient = parsed.data.giftRecipient?.trim() || null
+  // Merchandise gifts have no verified recipient UUID or independent owner.
+  // Decline old carts before a lookup, attempt, credit spend or payment. Email
+  // gift cards use a separate endpoint and never deliver through RealCore.
+  if (parsed.data.isGift || parsed.data.giftRecipient !== undefined) {
+    return safeJsonError("Gifting game items is unavailable. Nothing has been charged.", 400)
+  }
 
-  // The buyer's linked Minecraft account is resolved on the server. A client is
-  // never trusted to name the delivery target for a normal purchase.
-  const link = await getVerifiedMinecraftLink(user.id).catch(() => null)
-
-  const resolution = resolveDeliveryTarget({
-    isGift,
-    giftRecipient,
-    submittedUsername: undefined,
-    linkedUsername: link?.username ?? null
-  })
-
-  // Secret-free structured log: presence booleans + the resolved source only.
+  // The client cannot select a different name or UUID for a personal order.
+  const link = await getVerifiedMinecraftLink(user.id).catch(() => undefined)
+  if (link === undefined) {
+    return safeJsonError("We couldn't check your Minecraft account. Please try again.", 503)
+  }
+  if (!link) {
+    return safeJsonError("Check your linked Minecraft account before checkout so rewards know where to go.", 409)
+  }
   const baseLog = {
     provider: parsed.data.provider,
-    has_gift_recipient: Boolean(giftRecipient),
-    has_submitted_username: false,
-    has_linked_minecraft: Boolean(link?.username),
-    resolved_delivery_target_source: resolution.source
+    resolved_delivery_target_source: "linked_account"
   }
 
-  if (resolution.source === "missing") {
-    console.info("checkout_delivery", { ...baseLog, order_id: null, fulfillment_status: "rejected" })
-    if (isGift) {
-      return safeJsonError("Enter the Minecraft username that should receive this gift.", 400)
-    }
-    return safeJsonError("Link your Minecraft account before checkout so rewards know where to go.", 409)
-  }
-
-  // Provider gate before any work: PayPal is sandbox-only and must be refused
+  // Disabled providers must be refused
   // server-side even though the storefront no longer offers it.
   const providerRejection = rejectDisabledProvider(parsed.data.provider)
   if (providerRejection) {
@@ -135,8 +124,8 @@ export async function POST(request: Request) {
     }
 
     step = "resolve_products"
-    const lines = await resolveCheckoutLines(parsed.data)
-    const merchandiseSubtotalCents = lines.reduce((total, item) => total + item.lineTotalCents, 0)
+    const resolved = await resolveCheckoutLines(parsed.data)
+    const merchandiseSubtotalCents = resolved.reduce((total, item) => total + item.lineTotalCents, 0)
 
     // A zero-value cart must never reach order creation or Stripe. The schema
     // already requires at least one item, but a mispriced product could still
@@ -148,7 +137,7 @@ export async function POST(request: Request) {
 
     // Gift cards stay out of live checkout until their ledger passes its own
     // audit. Checked against resolved DB rows, not the client's slug strings.
-    const productRejection = rejectDisabledProducts(lines.map((line) => line.product))
+    const productRejection = rejectDisabledProducts(resolved.map((line) => line.product))
     if (productRejection) {
       return safeJsonError(productRejection.message, productRejection.status)
     }
@@ -162,10 +151,15 @@ export async function POST(request: Request) {
     // Placed here deliberately: before the order row, before the checkout
     // attempt, before either reservation, and before any Stripe request — so a
     // rejection leaves nothing behind.
-    const sellableRejection = rejectUnsellableProducts(lines.map((line) => line.product))
+    const sellableRejection = rejectUnsellableProducts(resolved.map((line) => line.product))
     if (sellableRejection) {
       console.info("checkout_product_not_sold", baseLog)
       return safeJsonError(sellableRejection.message, sellableRejection.status)
+    }
+
+    const lines = prepareDelivery(resolved)
+    if (!lines) {
+      return safeJsonError("Please choose one term for each available product and refresh your cart.", 409)
     }
 
     // Store credit is always recomputed server-side from the ledger — the
@@ -182,7 +176,7 @@ export async function POST(request: Request) {
     // only then, so a fully-credit-covered order completes even if Stripe/PayPal
     // aren't configured.
     if (dueCents > 0) {
-      if (parsed.data.provider === "stripe" && !isStripeConfigured()) {
+      if (parsed.data.provider === "stripe" && !isStripeConfigured(process.env, request.url)) {
         return safeJsonError("Card payments are not ready yet.", 503)
       }
       if (parsed.data.provider === "paypal" && !isPayPalConfigured()) {
@@ -204,9 +198,8 @@ export async function POST(request: Request) {
       userId: user.id,
       provider: parsed.data.provider,
       applyStoreCredit: applyCredit,
-      isGift,
-      giftRecipient,
-      minecraftUuid: isGift ? null : link?.uuid ?? null,
+      isGift: false,
+      minecraftUuid: link.uuid,
       items: parsed.data.items
     })
     const attempt = await claimCheckoutAttempt(
@@ -224,26 +217,6 @@ export async function POST(request: Request) {
       return safeJsonError(binding.message, binding.status)
     }
 
-    // Another live attempt already owns this (account, cart) — a second tab, or
-    // a reload that lost its client-side id. Reuse ITS session when still valid;
-    // never mint a second payable one.
-    if (attempt.status === "active_elsewhere") {
-      if (
-        isAttemptActive(attempt, now) &&
-        isSessionReusable({ id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now)
-      ) {
-        console.info("checkout_reused_active_session", { ...baseLog, order_id: attempt.existingOrderId })
-        return Response.json({ checkoutUrl: attempt.sessionUrl, orderId: attempt.existingOrderId, reused: true })
-      }
-      return Response.json(
-        {
-          error: "A checkout for this cart is already in progress. Finish or cancel it, then try again.",
-          code: "checkout_already_in_progress"
-        },
-        { status: 409 }
-      )
-    }
-
     // Expired or closed: terminal and immutable. The client must mint a new
     // checkoutAttemptId — we must NOT call Stripe again with this order, whose
     // idempotency key may since have been pruned.
@@ -255,29 +228,11 @@ export async function POST(request: Request) {
       )
     }
 
-    // Resume: reuse the stored session while it is still valid.
-    if (
-      attempt.status === "resumed" &&
-      isSessionReusable({ id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now)
-    ) {
-      console.info("checkout_resumed_session", { ...baseLog, order_id: attempt.existingOrderId })
-      return Response.json({ checkoutUrl: attempt.sessionUrl, orderId: attempt.existingOrderId, reused: true })
-    }
-
-    // The attempt is live but its session is expired/absent. If a session was
-    // already issued and has expired, the attempt is spent: close it rather than
-    // create a second session against the same order.
-    if (attempt.sessionId && !isSessionReusable(
-      { id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now
-    )) {
-      await closeCheckoutAttempt(attempt.claimId, "session_expired")
-      return Response.json(
-        { error: "This checkout expired. Please start a new one.", code: "checkout_attempt_expired" },
-        { status: 409 }
-      )
-    }
-
-    const existingStatus = attempt.existingOrderId ? await getOrderStatus(attempt.existingOrderId) : null
+    // A stored redirect only belongs to the original buyer and pending
+    // order. A failed lookup must not close a potentially payable session.
+    const existingStatus = attempt.existingOrderId
+      ? await getOrderStatus(attempt.existingOrderId, user.id, attempt.sessionId)
+      : null
 
     if (attempt.existingOrderId && existingStatus !== "pending") {
       await closeCheckoutAttempt(attempt.claimId, `order_${existingStatus ?? "unknown"}`)
@@ -298,27 +253,35 @@ export async function POST(request: Request) {
       )
     }
 
-    let orderId = attempt.existingOrderId
-    const reusedOrder = orderId !== null
-
-    if (!orderId) {
-      step = "create_order"
-      orderId = await createPendingOrder(parsed.data, lines, user, {
-        minecraftUsername: link?.username ?? null,
-        minecraftUuid: isGift ? null : link?.uuid ?? null,
-        giftRecipient: isGift ? giftRecipient : null,
-        isGift,
-        source: resolution.source,
-        provider: effectiveProvider,
-        discountCents: 0,
-        buyerEmail: buyerEmail.email,
-        storeCreditCents: creditCents,
-        paymentDueCents: dueCents
-      })
-      step = "attach_attempt"
-      await attachCheckoutAttemptOrder(attempt.claimId, orderId)
-
+    if (attempt.existingOrderId && (attempt.status === "resumed" || attempt.status === "active_elsewhere") &&
+      isSessionReusable({ id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now)) {
+      return Response.json({ checkoutUrl: attempt.sessionUrl, orderId: attempt.existingOrderId, reused: true })
     }
+
+    // A concurrent creator may already have reserved credit. A recomputed
+    // balance is not the amount due on its order. Only resume a saved session.
+    if (attempt.existingOrderId || attempt.status !== "new" || attempt.sessionId) {
+      return Response.json(
+        { error: "Checkout is already starting. Please try again shortly.", code: "checkout_already_in_progress" },
+        { status: 409 }
+      )
+    }
+
+    step = "create_order"
+    const orderId = await createPendingOrder(parsed.data, lines, user, {
+      minecraftUsername: link.username,
+      minecraftUuid: link.uuid,
+      giftRecipient: null,
+      isGift: false,
+      source: "linked_account",
+      provider: effectiveProvider,
+      discountCents: 0,
+      buyerEmail: buyerEmail.email,
+      storeCreditCents: creditCents,
+      paymentDueCents: dueCents
+    })
+    step = "attach_attempt"
+    await attachCheckoutAttemptOrder(attempt.claimId, orderId)
 
     createdOrderId = orderId
     reservedCreditCents = creditCents
@@ -344,10 +307,8 @@ export async function POST(request: Request) {
     }
 
     // Partial coverage: reserve the applied credit before charging the rest, so
-    // it can't be double-spent while payment is pending. A reused (still
-    // pending) order already holds its reservation — reserving again would
-    // double-debit the ledger.
-    if (creditCents > 0 && !reusedOrder) {
+    // it can't be double-spent while payment is pending.
+    if (creditCents > 0) {
       step = "reserve_credit"
       const reserved = await reserveStoreCredit(orderId, user.id, creditCents)
       if (!reserved) {
@@ -364,9 +325,9 @@ export async function POST(request: Request) {
       // Authenticated account email -> Stripe `receipt_email`, so Stripe issues
       // its own payment receipt on a successful charge (and only then).
       buyerEmail: buyerEmail.email,
-      minecraftUsername: resolution.username,
-      giftRecipient: isGift ? giftRecipient : null,
-      isGift,
+      minecraftUsername: link.username,
+      giftRecipient: null,
+      isGift: false,
       storeCreditAppliedCents: creditCents,
       paymentDueCents: dueCents,
       discountCents: merchandiseSubtotalCents - subtotalCents
@@ -377,7 +338,11 @@ export async function POST(request: Request) {
         ? await createStripeCheckout(order, lines)
         : await createPayPalCheckout(order, lines)
 
-    if (!result.checkoutUrl) {
+    if (!result.checkoutUrl || !result.providerSessionId ||
+      (parsed.data.provider === "stripe" && !isSessionReusable({
+        id: result.providerSessionId, url: result.checkoutUrl,
+        expiresAt: "sessionExpiresAt" in result && typeof result.sessionExpiresAt === "string" ? result.sessionExpiresAt : null
+      }, Date.now()))) {
       if (creditCents > 0) {
         await releaseStoreCredit(orderId)
       }
@@ -407,15 +372,7 @@ export async function POST(request: Request) {
 
       if (!attached) {
         console.warn("checkout_session_attach_conflict", { ...creditLog, order_id: orderId })
-        const current = await claimCheckoutAttempt(
-          user.id,
-          parsed.data.checkoutAttemptId,
-          cartFingerprint,
-          CHECKOUT_ATTEMPT_TTL_SECONDS
-        )
-        if (current.sessionUrl) {
-          return Response.json({ checkoutUrl: current.sessionUrl, orderId, reused: true })
-        }
+        // The next request will recheck the saved session against its order.
         return safeJsonError("We could not start payment yet. Please try again.", 409)
       }
     }
@@ -424,6 +381,14 @@ export async function POST(request: Request) {
 
     return Response.json({ checkoutUrl: result.checkoutUrl, orderId })
   } catch (error) {
+    if (step === "create_order" && error instanceof Error) {
+      if (error.message === "store_access_overlap") {
+        return safeJsonError("You already have access or a pending checkout for this item. Check your orders.", 409)
+      }
+      if (error.message === "store_delivery_identity") {
+        return safeJsonError("Please verify your linked Minecraft account before continuing.", 409)
+      }
+    }
     // Fail CLOSED. A guard that could not be evaluated means duplicate-payment
     // protection is not in force, so we refuse rather than degrade. By
     // construction every guard runs BEFORE order creation, credit reservation,

@@ -34,43 +34,43 @@ const PERKS: Perk[] = [
     label: "Cosmetics",
     icon: ArmorIcon,
     category: "cosmetics",
-    blurb: "Profile effects, lobby entrances, badges, and seasonal flair. Pure style — never a gameplay edge."
+    blurb: "Choose the Atelier Orb, Starlight Wisp or Moon Moth as your lobby companion. Open /cosmetics in the lobby and select Pets."
   },
   {
     label: "RealVIP",
     icon: NetherStarIcon,
     category: "supporter",
-    blurb: "A supporter rank with chat flair, profile frames, and friendly lobby-only perks that help keep the network running."
+    blurb: "RealVIP is temporarily unavailable. Existing access is unchanged."
   },
   {
     label: "Pets",
     icon: BoneIcon,
     category: "pets",
-    blurb: "Bring a lobby companion along — foxes, allays, a tiny dragon, and more follow you around spawn."
+    blurb: "Pick from nine companions to follow you in the lobby. Open /cosmetics and select Pets to switch companions."
   },
   {
     label: "Particles",
     icon: FireworkRocketIcon,
     category: "particles",
-    blurb: "Trails, auras, and sparkle effects that follow you around the lobby and show off your style."
+    blurb: "Equip Emerald Aura or Cloud Trail in the lobby using /cosmetics."
   },
   {
     label: "Username colors",
     icon: DyeIcon,
     category: "identity",
-    blurb: "Pick a name color that fits your style in chat and the tab list."
+    blurb: "Show your name in green, gold or aqua on the lobby player list. Choose your color in /cosmetics."
   },
   {
     label: "Lobby flight",
     icon: ElytraIcon,
     category: "lobby",
-    blurb: "Fly around hubs and spawn showcases. Lobby-only — never in survival, factions, or PvP."
+    blurb: "Fly around the RealFiction lobby. Lobby Flight does not apply to survival, Factions, PvP, BedWars or other game modes."
   },
   {
     label: "Gift cards",
     icon: ChestIcon,
     category: "gift-cards",
-    blurb: "Store credit to spend on anything in the shop — or send it to a friend as a gift."
+    blurb: "Send store credit by email. Gift cards have a separate checkout and cannot be purchased with store credit."
   }
 ]
 

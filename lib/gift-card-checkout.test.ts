@@ -205,6 +205,8 @@ test("a bad attempt id is rejected before anything else happens", () => {
 
 // -- The feature gate ---------------------------------------------------------
 
+const READY = { cryptoConfigured: true, stripeConfigured: true }
+
 const FULL_ENV = {
   STORE_GIFT_CARDS_ENABLED: "true",
   RESEND_API_KEY: "resend-value",
@@ -218,26 +220,31 @@ const REVIEWED = {
   ABUSE_SUBJECT_PEPPER: "test-pepper-not-a-secret"
 }
 
+test("an unavailable payment path keeps the gift card form closed", () => {
+  const result = evaluateGiftCardAvailability(REVIEWED, { ...READY, stripeConfigured: false })
+  assert.deepEqual(result, { available: false, reason: "stripe_unconfigured" })
+})
+
 test("gift cards are DISABLED unless every requirement holds", () => {
-  assert.equal(evaluateGiftCardAvailability({}, { cryptoConfigured: true }).available, false)
+  assert.equal(evaluateGiftCardAvailability({}, READY).available, false)
   assert.equal(
-    evaluateGiftCardAvailability(FULL_ENV, { cryptoConfigured: false }).reason,
+    evaluateGiftCardAvailability(FULL_ENV, { ...READY, cryptoConfigured: false }).reason,
     "crypto_unconfigured"
   )
   assert.equal(
-    evaluateGiftCardAvailability({ ...FULL_ENV, RESEND_API_KEY: "" }, { cryptoConfigured: true }).reason,
+    evaluateGiftCardAvailability({ ...FULL_ENV, RESEND_API_KEY: "" }, READY).reason,
     "email_unconfigured"
   )
   assert.equal(
-    evaluateGiftCardAvailability({ ...FULL_ENV, EMAIL_FROM: "" }, { cryptoConfigured: true }).reason,
+    evaluateGiftCardAvailability({ ...FULL_ENV, EMAIL_FROM: "" }, READY).reason,
     "email_sender_unconfigured"
   )
   assert.equal(
-    evaluateGiftCardAvailability({ ...REVIEWED, STORE_GIFT_CARDS_ENABLED: "TRUE " }, { cryptoConfigured: true })
+    evaluateGiftCardAvailability({ ...REVIEWED, STORE_GIFT_CARDS_ENABLED: "TRUE " }, READY)
       .available,
     true
   )
-  assert.equal(evaluateGiftCardAvailability(REVIEWED, { cryptoConfigured: true }).available, true)
+  assert.equal(evaluateGiftCardAvailability(REVIEWED, READY).available, true)
 })
 
 // ===========================================================================
@@ -252,7 +259,7 @@ test("gift cards are DISABLED unless every requirement holds", () => {
 test("A MISSING ABUSE PEPPER KEEPS THE STOREFRONT UNAVAILABLE", () => {
   const { ABUSE_SUBJECT_PEPPER: _omitted, ...withoutPepper } = REVIEWED
 
-  const verdict = evaluateGiftCardAvailability(withoutPepper, { cryptoConfigured: true })
+  const verdict = evaluateGiftCardAvailability(withoutPepper, READY)
   assert.equal(verdict.available, false, "a purchase form must not render")
   assert.equal(verdict.reason, "abuse_controls_unconfigured")
 })
@@ -262,7 +269,7 @@ test("an EMPTY or whitespace pepper is treated as missing", () => {
   for (const pepper of ["", "   ", "\t\n"]) {
     const verdict = evaluateGiftCardAvailability(
       { ...REVIEWED, ABUSE_SUBJECT_PEPPER: pepper },
-      { cryptoConfigured: true }
+      READY
     )
     assert.equal(verdict.available, false, `pepper ${JSON.stringify(pepper)} was accepted`)
     assert.equal(verdict.reason, "abuse_controls_unconfigured")
@@ -273,12 +280,12 @@ test("the pepper is the LAST gate, so it never masks another misconfiguration", 
   // Ordering matters for the operator: the reason code should name the first
   // thing to fix, and a missing feature flag is more informative than a missing
   // pepper when both are absent.
-  const nothing = evaluateGiftCardAvailability({}, { cryptoConfigured: true })
+  const nothing = evaluateGiftCardAvailability({}, READY)
   assert.equal(nothing.reason, "feature_disabled")
 
   const { ABUSE_SUBJECT_PEPPER: _omitted, ...noPepper } = REVIEWED
   assert.equal(
-    evaluateGiftCardAvailability({ ...noPepper, RESEND_API_KEY: "" }, { cryptoConfigured: true }).reason,
+    evaluateGiftCardAvailability({ ...noPepper, RESEND_API_KEY: "" }, READY).reason,
     "email_unconfigured",
     "an earlier failure must still be reported first"
   )
@@ -298,7 +305,7 @@ test("EVERY requirement is individually load-bearing", () => {
   for (const key of required) {
     const env = { ...REVIEWED, [key]: undefined }
     assert.equal(
-      evaluateGiftCardAvailability(env, { cryptoConfigured: true }).available,
+      evaluateGiftCardAvailability(env, READY).available,
       false,
       `${key} is not enforced by the gate`
     )
@@ -306,7 +313,7 @@ test("EVERY requirement is individually load-bearing", () => {
 
   // And the complete set really does open it, so the test above is not passing
   // because everything is broken.
-  assert.equal(evaluateGiftCardAvailability(REVIEWED, { cryptoConfigured: true }).available, true)
+  assert.equal(evaluateGiftCardAvailability(REVIEWED, READY).available, true)
 })
 
 test("the reason code never leaks WHICH secret is missing to a customer", () => {
@@ -320,7 +327,7 @@ test("the reason code never leaks WHICH secret is missing to a customer", () => 
   ]
 
   for (const env of causes) {
-    const verdict = evaluateGiftCardAvailability(env, { cryptoConfigured: true })
+    const verdict = evaluateGiftCardAvailability(env, READY)
     assert.equal(verdict.available, false)
     assert.doesNotMatch(
       GIFT_CARD_UNAVAILABLE.message,
@@ -332,7 +339,7 @@ test("the reason code never leaks WHICH secret is missing to a customer", () => 
 
 test("the default posture is OFF", () => {
   // No flag at all must not mean enabled.
-  const result = evaluateGiftCardAvailability({ RESEND_API_KEY: "x", EMAIL_FROM: "y" }, { cryptoConfigured: true })
+  const result = evaluateGiftCardAvailability({ RESEND_API_KEY: "x", EMAIL_FROM: "y" }, READY)
   assert.equal(result.available, false)
   assert.equal(result.reason, "feature_disabled")
 })
@@ -443,7 +450,7 @@ test("gift-card checkout FAILS CLOSED until the tax treatment is reviewed", () =
   // from this repository. So availability now requires an explicit reviewed
   // value, and production has no default.
   assert.equal(
-    evaluateGiftCardAvailability({ ...FULL_ENV }, { cryptoConfigured: true }).reason,
+    evaluateGiftCardAvailability({ ...FULL_ENV }, READY).reason,
     "tax_treatment_unreviewed"
   )
   // Varied against an otherwise-COMPLETE env, so this measures the tax value
@@ -451,7 +458,7 @@ test("gift-card checkout FAILS CLOSED until the tax treatment is reviewed", () =
   assert.equal(
     evaluateGiftCardAvailability(
       { ...REVIEWED, GIFT_CARD_TAX_TREATMENT_REVIEWED: "no_tax_at_sale" },
-      { cryptoConfigured: true }
+      READY
     ).available,
     true
   )
@@ -459,7 +466,7 @@ test("gift-card checkout FAILS CLOSED until the tax treatment is reviewed", () =
   assert.equal(
     evaluateGiftCardAvailability(
       { ...REVIEWED, GIFT_CARD_TAX_TREATMENT_REVIEWED: "true" },
-      { cryptoConfigured: true }
+      READY
     ).available,
     false
   )

@@ -1,55 +1,26 @@
-// Pure resolver for a store order's delivery target.
-//
-// No "server-only" import so it can be unit tested directly under node:test.
-// It never trusts a raw client username for a normal purchase — the checkout
-// route passes `submittedUsername: undefined` for non-gift orders and lets the
-// server-resolved linked account win. The precedence is:
-//
-//   gift recipient (gift mode)  >  submitted username  >  linked account
-//
-// A gift order with no recipient resolves to "missing" (it must never silently
-// fall back to the purchaser's own account), so the route can reject it.
+import { isMinecraftLinkIdentity, type MinecraftEdition } from "@/lib/minecraft-link-identity"
 
-export type DeliverySource = "gift_recipient" | "submitted_username" | "linked_account" | "missing"
-
-export type DeliveryResolution = {
-  username: string | null
-  source: DeliverySource
-  isGift: boolean
+type VerifiedLinkRow = {
+  minecraft_username: string
+  minecraft_uuid: string | null
+  platform: MinecraftEdition
 }
 
-export type DeliveryInput = {
-  isGift?: boolean
-  giftRecipient?: string | null
-  submittedUsername?: string | null
-  linkedUsername?: string | null
-}
+// RealCore accepts compact and dashed UUIDs. Floodgate UUIDs can have a
+// zero version nibble, so an RFC version check would reject Bedrock players.
+const MINECRAFT_UUID = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i
 
-function clean(value: string | null | undefined): string | null {
-  const trimmed = value?.trim()
-  return trimmed ? trimmed : null
-}
-
-export function resolveDeliveryTarget(input: DeliveryInput): DeliveryResolution {
-  const isGift = Boolean(input.isGift)
-  const giftRecipient = clean(input.giftRecipient)
-
-  // Gift mode delivers to the recipient or fails — never to the purchaser.
-  if (isGift) {
-    return giftRecipient
-      ? { username: giftRecipient, source: "gift_recipient", isGift: true }
-      : { username: null, source: "missing", isGift: true }
+/** Only verified links scoped to the authenticated buyer go into this resolver. */
+export function resolveDeliveryTarget(rows: readonly VerifiedLinkRow[] | null) {
+  if (!rows || rows.length !== 1) return null
+  const { minecraft_username: username, minecraft_uuid: uuid, platform } = rows[0]
+  if (typeof username !== "string" || !isMinecraftLinkIdentity({ minecraftUsername: username, platform })) {
+    return null
   }
-
-  const submitted = clean(input.submittedUsername)
-  if (submitted) {
-    return { username: submitted, source: "submitted_username", isGift: false }
+  if (typeof uuid !== "string" || !MINECRAFT_UUID.test(uuid) || /^0+$/.test(uuid.replaceAll("-", ""))) {
+    return null
   }
-
-  const linked = clean(input.linkedUsername)
-  if (linked) {
-    return { username: linked, source: "linked_account", isGift: false }
-  }
-
-  return { username: null, source: "missing", isGift: false }
+  // Keep the exact stored identity. Entitlements and relinking match the UUID
+  // as text and the Floodgate prefix distinguishes Bedrock from Java.
+  return { username, uuid }
 }

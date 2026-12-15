@@ -232,7 +232,10 @@ test("a session is reusable only while complete and unexpired", () => {
   const future = new Date(now + 60_000).toISOString()
   const past = new Date(now - 60_000).toISOString()
 
-  assert.equal(isSessionReusable({ id: "cs_1", url: "https://x", expiresAt: future }, now), true)
+  assert.equal(isSessionReusable({ id: "cs_1", url: "https://checkout.stripe.com/x", expiresAt: future }, now), true)
+  for (const url of ["https://x", "http://checkout.stripe.com", "https://checkout.stripe.com@invalid.test/x", "invalid"]) {
+    assert.equal(isSessionReusable({ id: "cs_1", url, expiresAt: future }, now), false)
+  }
   // Expired session -> not reusable, so a retry must NOT be sent to Stripe with
   // the old (possibly pruned) idempotency key.
   assert.equal(isSessionReusable({ id: "cs_1", url: "https://x", expiresAt: past }, now), false)

@@ -247,31 +247,32 @@ try {
   // =========================================================================
   const store = await get("/dev/preview/no-access")
 
-  check("every product offers FOUR durations as radio options", () => {
+  check("every available product offers FOUR durations as radio options", () => {
     const radios = (store.html.match(/type="radio"/g) ?? []).length
-    // 7 products x 4 durations.
-    assert.equal(radios, 28)
+    // 5 available products x 4 durations.
+    assert.equal(radios, 20)
+    assert.equal((text(store.html).match(/Sales paused/g) ?? []).length, 2)
   })
 
   check("every card carries the one-time-payment disclosure", () => {
     const body = text(store.html)
-    assert.equal((body.match(/One-time payment/g) ?? []).length, 7)
-    assert.equal((body.match(/Does not automatically renew/g) ?? []).length, 7)
+    assert.equal((body.match(/One-time payment/g) ?? []).length, 5)
+    assert.equal((body.match(/Does not automatically renew/g) ?? []).length, 5)
   })
 
   check("prices, monthly rates and savings are all rendered", () => {
     const body = text(store.html)
-    for (const amount of ["$4.99", "$12.99", "$23.99", "$39.99"]) {
-      assert.ok(body.includes(amount), `RealVIP is missing ${amount}`)
+    for (const amount of ["$2.99", "$7.99", "$13.99", "$23.99"]) {
+      assert.ok(body.includes(amount), `RealPets is missing ${amount}`)
     }
     // React splits adjacent text nodes, so the amount and the "/month" suffix
     // arrive separately; both must be present.
-    assert.ok(body.includes("$4.33"), "3-month effective monthly rate")
-    assert.ok(body.includes("$3.33"), "12-month effective monthly rate")
+    assert.ok(body.includes("$2.66"), "3-month effective monthly rate")
+    assert.ok(body.includes("$2.00"), "12-month effective monthly rate")
     assert.ok(body.includes("/month"))
     // "Save", the number and "%" are three text nodes in the server render.
     assert.ok(body.includes("Save"))
-    assert.ok(body.includes("13"), "3-month savings figure")
+    assert.ok(body.includes("11"), "3-month savings figure")
     assert.ok(body.includes("33"), "12-month savings figure")
   })
 
@@ -309,9 +310,9 @@ try {
     assert.match(text(active.html), /Active until September 18, 2026/)
   })
 
-  check("selecting a duration projects the EXTENDED expiry", () => {
-    // Default selection is 1 month: Sep 18 + 1 month = Oct 18.
-    assert.match(text(active.html), /would extend access through October 18, 2026/)
+  check("existing access does not offer overlapping purchases", () => {
+    assert.match(text(active.html), /Already active/)
+    assert.doesNotMatch(text(active.html), /would extend access/)
   })
 
   check("stacked purchases show the FURTHEST expiry, not the most recent", async () => {
@@ -323,7 +324,7 @@ try {
   check("expired access reads as expired and projects from today", async () => {
     const expired = await get("/dev/preview/expired-realvip")
     assert.match(text(expired.html), /Expired July 5, 2026/)
-    assert.match(text(expired.html), /would give you access through/)
+    assert.match(text(expired.html), /Estimated expiration if purchased today/)
   })
 
   check("RealVIP and RealSupporter are independent — one active does not imply the other", async () => {
@@ -350,7 +351,7 @@ try {
     assert.match(store.html, /<fieldset/)
     assert.match(store.html, /<legend/)
     assert.match(store.html, /role="radiogroup"/)
-    assert.match(store.html, /aria-label="RealVIP duration"/)
+    assert.match(store.html, /aria-label="RealPets Pack duration"/)
   })
 
   check("the savings claim says what it is compared against", () => {

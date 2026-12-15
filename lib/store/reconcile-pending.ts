@@ -19,6 +19,7 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 
+import { stripeApiMode } from "../payment-readiness"
 import { sessionBoundOrderId, sessionToFacts, verifyPaymentFacts } from "./payment-facts"
 
 export type ReconcileEnv = {
@@ -85,14 +86,6 @@ type ClaimRow = {
 }
 
 /**
- * Classifies a retrieved session, AFTER proving it belongs to this order.
- *
- * Pure and exported so every branch is unit-testable with no network. A
- * binding, environment, currency, or amount disagreement is never a reason to
- * release anything — it returns `mismatch_review`, which preserves the
- * reservation and asks a human.
- */
-/**
  * Whether a Checkout Session id belongs to the mode we are configured for.
  *
  * Stripe namespaces object ids by mode: `cs_test_...` in test, `cs_live_...` in
@@ -118,6 +111,14 @@ export function sessionMatchesMode(sessionId: string, liveMode: boolean): boolea
   return true
 }
 
+/**
+ * Classifies a retrieved session, AFTER proving it belongs to this order.
+ *
+ * Pure and exported so every branch is unit-testable with no network. A
+ * binding, environment, currency, or amount disagreement is never a reason to
+ * release anything — it returns `mismatch_review`, which preserves the
+ * reservation and asks a human.
+ */
 export function classifyPendingSession(
   session: SessionShape | null,
   expected: { orderId: string; sessionId: string; amountCents: number; currency: string; liveMode: boolean }
@@ -130,56 +131,47 @@ export function classifyPendingSession(
 
   // The session must be the one we stored AND must name this order. A session
   // belonging to somebody else must never drive this order.
-  if (session.id !== expected.sessionId || sessionBoundOrderId(session) !== expected.orderId) {
-    return "mismatch_review"
-  }
-  if (typeof session.livemode === "boolean" && session.livemode !== expected.liveMode) {
-    return "mismatch_review"
-  }
   if (
-    typeof session.currency === "string" &&
-    session.currency.toLowerCase() !== expected.currency.toLowerCase()
+    !session.id.trim() || session.id !== expected.sessionId ||
+    !expected.orderId || sessionBoundOrderId(session) !== expected.orderId ||
+    typeof session.livemode !== "boolean" || session.livemode !== expected.liveMode ||
+    typeof session.currency !== "string" || !/^[a-z]{3}$/i.test(session.currency) ||
+    typeof expected.currency !== "string" || session.currency.toLowerCase() !== expected.currency.toLowerCase() ||
+    !Number.isSafeInteger(expected.amountCents) || expected.amountCents <= 0 ||
+    session.amount_total !== expected.amountCents
   ) {
     return "mismatch_review"
   }
-  // Only meaningful once Stripe has settled a total.
-  if (typeof session.amount_total === "number" && session.amount_total !== expected.amountCents) {
-    return "mismatch_review"
-  }
 
-  // The PaymentIntent is the authority on a DELAYED method. A session sits at
-  // `complete / unpaid` both while an ACH debit clears and after it bounces;
-  // only the intent tells them apart, which is why it is expanded.
+  // Only a positive payment can settle these Stripe orders. The shared facts
+  // gate below also verifies the intent id and amount against the current order.
   const intent = session.payment_intent
-  const intentStatus =
-    intent && typeof intent === "object" && typeof intent.status === "string" ? intent.status : null
+  const expanded = intent && typeof intent === "object" ? intent : null
+  if (session.payment_status === "paid") {
+    if (session.status !== "complete" || (expanded && expanded.status !== "succeeded")) {
+      return "mismatch_review"
+    }
+    return "paid_fulfilled"
+  }
+  if (session.payment_status !== "unpaid") {
+    return "provider_unavailable"
+  }
 
-  if (session.payment_status === "paid" || session.payment_status === "no_payment_required") {
-    return "paid_fulfilled"
-  }
-  if (intentStatus === "succeeded") {
-    return "paid_fulfilled"
-  }
-  if (intentStatus === "canceled") {
-    return "payment_failed_cancelled"
-  }
-  if (intentStatus === "processing" || intentStatus === "requires_action") {
+  // An open Checkout can still accept another payment attempt. Never release
+  // its reservation based on the status of an earlier attempt.
+  if (session.status === "open") return "open_unpaid"
+  if (session.status !== "expired" && session.status !== "complete") return "provider_unavailable"
+
+  // Stripe may never create an intent for abandoned checkouts. Missing/null
+  // is expected there. A present but unexpanded, malformed or unknown intent
+  // is inconclusive, as is a payment whose session has not caught up yet.
+  if (intent != null) {
+    if (!expanded || typeof expanded.id !== "string" || !expanded.id.trim()) return "provider_unavailable"
+    if (expanded.status === "canceled") return "payment_failed_cancelled"
     return "async_pending"
   }
-  if (session.status === "expired") {
-    // Expired AND unpaid: `payment_status` is checked above, so reaching here
-    // means Stripe itself says no money was collected. This is the only branch
-    // that may cancel, and only on the provider's word.
-    return "expired_unpaid_cancelled"
-  }
-  if (session.status === "complete") {
-    return "async_pending"
-  }
-  if (session.status === "open") {
-    return "open_unpaid"
-  }
-  // Unrecognised. Hold.
-  return "provider_unavailable"
+  if (session.status === "expired") return "expired_unpaid_cancelled"
+  return "async_pending"
 }
 
 function supabaseFor(env: ReconcileEnv): SupabaseClient | null {
@@ -249,15 +241,16 @@ export async function reconcilePendingStripeOrders(
   }
 
   const supabase = supabaseFor(env)
-  const stripeKey = env.STRIPE_SECRET_KEY?.trim()
+  const stripeKey = env.STRIPE_SECRET_KEY
+  const mode = stripeApiMode(env)
 
   // FAIL CLOSED. An unconfigured Worker is not evidence about any payment, so
   // it claims nothing rather than claiming and then failing every row.
-  if (!supabase || !stripeKey) {
+  if (!supabase || !stripeKey || !mode) {
     return result
   }
 
-  const liveMode = (env.STRIPE_ENVIRONMENT ?? "").trim().toLowerCase() === "live"
+  const liveMode = mode === "live"
   const workerId = options.workerId ?? `reconcile-${Date.now()}`
   const timeoutMs = Math.max(1_000, options.requestTimeoutMs ?? RECONCILE_DEFAULTS.requestTimeoutMs)
   const batchSize = Math.max(
@@ -274,11 +267,10 @@ export async function reconcilePendingStripeOrders(
       p_lease_seconds: RECONCILE_DEFAULTS.leaseSeconds,
       p_min_age_seconds: RECONCILE_DEFAULTS.minAgeSeconds
     })
-    if (error) {
-      return result
-    }
-    rows = (data ?? []) as ClaimRow[]
+    if (error || !Array.isArray(data)) throw new Error("claim failed")
+    rows = data as ClaimRow[]
   } catch {
+    result.failed++
     console.error("reconciliation_claim_failed")
     return result
   }
@@ -292,6 +284,7 @@ export async function reconcilePendingStripeOrders(
     let outcome: ReconcileOutcome = "provider_unavailable"
     let disposition: "resolved" | "retry" | "review" = "retry"
     let providerStatus = ""
+    let failed = false
 
     try {
       // MODE GUARD, before any network call.
@@ -324,36 +317,37 @@ export async function reconcilePendingStripeOrders(
         : classifyPendingSession(session, {
         orderId: row.order_id,
         sessionId: row.provider_session_id,
-        amountCents: Number(row.expected_amount_cents),
-        currency: String(row.expected_currency ?? "USD"),
+        amountCents: row.expected_amount_cents,
+        currency: row.expected_currency,
         liveMode
       })
 
       if (outcome === "paid_fulfilled" && session) {
         // Re-read OUR order. Every expected amount comes from here, never Stripe.
-        const { data: order } = await supabase
+        const { data: order, error: orderError } = await supabase
           .from("orders")
           .select("id,status,payment_due_cents,total_cents,currency,provider_session_id")
           .eq("id", row.order_id)
           .maybeSingle()
 
-        const due = Number(order?.payment_due_cents ?? order?.total_cents)
+        if (orderError) throw new Error("order read failed")
+        const due = order?.payment_due_cents
         const facts = sessionToFacts(session, row.order_id, new Date().toISOString())
 
-        if (!order || !facts || !Number.isFinite(due)) {
+        if (!order || !facts || !Number.isSafeInteger(due) || typeof order.currency !== "string") {
           outcome = "malformed_review"
           disposition = "review"
         } else {
           const gate = verifyPaymentFacts(facts, {
             orderId: String(order.id),
-            sessionId: (order.provider_session_id as string | null) ?? row.provider_session_id,
+            sessionId: order.provider_session_id ?? null,
             paymentDueCents: due,
-            currency: String(order.currency ?? "USD"),
+            currency: order.currency,
             liveMode,
             status: String(order.status)
           })
 
-          if (!gate.ok && gate.reason.startsWith("order_not_fulfillable")) {
+          if (!gate.ok && gate.reason === "order_not_fulfillable:fulfilled") {
             // The webhook won the race. Nothing to do, and nothing wrong.
             outcome = "already_fulfilled"
             disposition = "resolved"
@@ -375,10 +369,15 @@ export async function reconcilePendingStripeOrders(
       } else if (outcome === "expired_unpaid_cancelled" || outcome === "payment_failed_cancelled") {
         // The ONLY branch that cancels, and only on the provider's word that no
         // money was collected. Releases the exact reservation, idempotently.
-        await supabase.rpc("cancel_reconciled_unpaid_order", {
+        const { data, error } = await supabase.rpc("cancel_reconciled_unpaid_order", {
           p_order_id: row.order_id,
           p_reason: `reconciled_${outcome}`
         })
+        // The RPC also returns false when another transaction won the race.
+        // Never claim a release without a single positive acknowledgement.
+        if (error || !Array.isArray(data) || data.length !== 1 || data[0]?.cancelled !== true) {
+          throw new Error("cancellation unconfirmed")
+        }
         disposition = "resolved"
         result.cancelled++
       } else if (outcome === "mismatch_review") {
@@ -388,15 +387,15 @@ export async function reconcilePendingStripeOrders(
         disposition = "retry"
       }
     } catch {
-      // A thrown fulfilment rolled its transaction back: the order is still
-      // pending and the reservation is intact. Hold and retry.
+      // An RPC failure can leave the final state unknown. Retry idempotently.
       outcome = "provider_unavailable"
       disposition = "retry"
+      failed = true
       result.failed++
     }
 
     try {
-      const { data } = await supabase.rpc("finish_pending_reconciliation", {
+      const { data, error } = await supabase.rpc("finish_pending_reconciliation", {
         p_order_id: row.order_id,
         p_disposition: disposition,
         p_outcome: outcome,
@@ -404,19 +403,22 @@ export async function reconcilePendingStripeOrders(
         p_diagnostic: outcome,
         p_max_attempts: RECONCILE_DEFAULTS.maxAttempts
       })
-      const finished = (Array.isArray(data) ? data[0] : data) as
-        | { disposition?: string; review?: boolean }
-        | null
-
-      if (finished?.review === true) {
+      const finished = Array.isArray(data) && data.length === 1 ? data[0] : null
+      if (error || !finished || (finished.disposition !== disposition &&
+        !(disposition === "retry" && finished.disposition === "review"))) {
+        throw new Error("finish unconfirmed")
+      }
+      disposition = finished.disposition
+      if (disposition === "review") {
         result.review++
-      } else if (finished?.disposition === "retry") {
+      } else if (disposition === "retry") {
         result.retried++
       }
     } catch {
-      // The lease expires on its own; a failed bookkeeping write is not a
-      // payment problem.
+      // The lease expires on its own. Do not log an unconfirmed disposition.
+      if (!failed) result.failed++
       console.error("reconciliation_finish_failed")
+      continue
     }
 
     // Safe summary only: an order id, a category, and the retry/review status.

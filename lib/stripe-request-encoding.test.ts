@@ -26,6 +26,9 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 }) as typeof fetch
 
 process.env.STRIPE_SECRET_KEY = "sk_test_placeholder_not_a_real_key"
+process.env.STRIPE_ENVIRONMENT = "test"
+process.env.NEXT_PUBLIC_SITE_URL = "http://localhost:3000"
+process.env.STRIPE_WEBHOOK_SECRET = "whsec_fixture"
 
 const { createStripeCheckout } = await import("./payments.ts")
 
@@ -61,6 +64,16 @@ async function encode(overrides: Record<string, unknown> = {}) {
   )
   return new URLSearchParams(captured!.body)
 }
+
+test("a direct session request still checks the signing configuration before sending", async () => {
+  delete process.env.STRIPE_WEBHOOK_SECRET
+  try {
+    await assert.rejects(encode(), /Stripe is not configured/)
+    assert.equal(captured, null)
+  } finally {
+    process.env.STRIPE_WEBHOOK_SECRET = "whsec_fixture"
+  }
+})
 
 test("the form body carries customer_email and payment_intent_data[receipt_email]", async () => {
   const form = await encode()

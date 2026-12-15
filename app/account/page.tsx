@@ -3,14 +3,15 @@ import type { Metadata } from "next"
 import Image from "next/image"
 import Link from "next/link"
 
-import { ArrowUpRight, Gift } from "lucide-react"
+import { ArrowUpRight } from "lucide-react"
 
 import { AccountAuthCard } from "@/components/account-auth-card"
 import { AccountEconomyCard } from "@/components/account-economy-card"
 import { AccountLinkCard } from "@/components/account-link-card"
 import { AccountSignOutButton } from "@/components/account-sign-out-button"
-import { GiftCardCodes } from "@/components/gift-card-codes"
-import { BoneIcon, CheckIcon, ClockIcon, CompassIcon, DyeIcon, ElytraIcon, EmeraldIcon, FireworkRocketIcon, GearIcon, NetherStarIcon, WarningIcon } from "@/components/minecraft-icons"
+import { GiftCardUpdates } from "@/components/account/gift-card-updates"
+import { purchaserUpdates } from "@/lib/gift-card/customer-state"
+import { CheckIcon, ClockIcon, CompassIcon, GearIcon, WarningIcon } from "@/components/minecraft-icons"
 import { Badge } from "@/components/ui/badge"
 
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -81,74 +82,26 @@ type VoteStreakRow = {
   minecraft_username: string
 }
 
-type GiftCardRow = {
-  id: string
-  code: string | null
-  balance_cents: number
-  original_balance_cents: number
-  status: string
-  created_at: string
-  redeemed_at: string | null
-}
-
 type AccountData = {
   links: MinecraftLink[]
-  /** Coarse refund/dispute state per gift card. Empty when there is none. */
-  giftCardStates: Record<string, string>
+  giftCardUpdates: ReturnType<typeof purchaserUpdates>
   entitlements: EntitlementRow[]
   orders: OrderRow[]
   rewards: RewardRow[]
-  giftCards: GiftCardRow[]
   voteStreak: VoteStreakRow | null
   failed: boolean
 }
 
+// Each row represents one independent grant. A pack's artwork and ownership
+// refer to the same SKU family, regardless of the purchased term.
 const perkCards = [
-  {
-    // RealSupporter is the higher supporter tier and includes RealVIP-level
-    // benefits, so owning it lights up both cards; RealVIP alone lights up only
-    // RealVIP.
-    key: "vip",
-    title: "RealVIP",
-    text: "Supporter flair, friendly extras, and community perks.",
-    slugs: ["realvip", "real-supporter"],
-    icon: NetherStarIcon
-  },
-  {
-    key: "supporter",
-    title: "RealSupporter",
-    text: "Top supporter flair, Discord sync, cosmetic drops, and profile style.",
-    slugs: ["real-supporter"],
-    icon: EmeraldIcon
-  },
-  {
-    key: "flight",
-    title: "Lobby Flight",
-    text: "Fly in the lobby and explore spawn in style.",
-    slugs: ["lobby-flight"],
-    icon: ElytraIcon
-  },
-  {
-    key: "pets",
-    title: "Pets",
-    text: "Bring a fun lobby companion with you.",
-    slugs: ["realpets"],
-    icon: BoneIcon
-  },
-  {
-    key: "particles",
-    title: "Particles",
-    text: "Show off trails, auras, and sparkles.",
-    slugs: ["particle-vault", "cosmetic-atelier"],
-    icon: FireworkRocketIcon
-  },
-  {
-    key: "colors",
-    title: "Username Colors",
-    text: "Pick a name color that fits your style.",
-    slugs: ["username-colors", "cosmetic-atelier"],
-    icon: DyeIcon
-  }
+  { key: "vip", title: "RealVIP", text: "New sales are paused.", slugs: ["realvip", "realvip-monthly"] },
+  { key: "supporter", title: "RealSupporter", text: "New sales are paused.", slugs: ["real-supporter"] },
+  { key: "flight", title: "Lobby Flight", text: "Fly in the lobby.", slugs: ["lobby-flight"] },
+  { key: "pets", title: "RealPets Pack", text: "Choose a lobby companion.", slugs: ["realpets", "realpets-pack"] },
+  { key: "atelier", title: "Cosmetic Atelier", text: "Find your companions under Pets.", slugs: ["cosmetic-atelier"] },
+  { key: "particles", title: "Particle Vault", text: "Equip Emerald Aura or Cloud Trail.", slugs: ["particle-vault"] },
+  { key: "colors", title: "Username Colors", text: "Set your lobby player list color.", slugs: ["username-colors"] }
 ]
 
 function getProduct(row: EntitlementRow): ProductRef | null {
@@ -273,38 +226,25 @@ function rewardDetail(row: RewardRow) {
   return row.payload?.description ?? formatDate(row.created_at)
 }
 
-/**
- * Refund and dispute state for the signed-in purchaser's own cards.
- *
- * Goes through the service role because `gift_card_refunds` is deliberately
- * unreadable by `authenticated` — the RPC projects it down to one coarse word
- * per card and nothing else. Best-effort: a missing migration or a transient
- * failure hides the badges rather than breaking the account page.
- */
-async function purchaserGiftCardStates(): Promise<Record<string, string>> {
-  const user = await getAuthenticatedUser().catch(() => null)
-  if (!user) {
-    return {}
+// The service-role RPC needs the authenticated purchaser's ID. It supplies no
+// order mapping, so show a summary separately from the RLS-scoped order history.
+async function purchaserGiftCardUpdates(userId: string) {
+  try {
+    const { data, error } = await callServiceRoleRpc<{ state: string | null }[]>(
+      "purchaser_gift_card_states",
+      { p_user_id: userId }
+    )
+    return !error && Array.isArray(data) ? purchaserUpdates(data) : []
+  } catch {
+    // A missing optional RPC must not hide the buyer's purchases or balance.
+    return []
   }
-
-  const { data, error } = await callServiceRoleRpc<{ gift_card_id: string; state: string | null }[]>(
-    "purchaser_gift_card_states",
-    { p_user_id: user.id }
-  )
-
-  if (error || !Array.isArray(data)) {
-    return {}
-  }
-
-  return Object.fromEntries(
-    data.filter((row) => row.state).map((row) => [row.gift_card_id, row.state as string])
-  )
 }
 
-async function getAccountData(): Promise<AccountData> {
+async function getAccountData(userId: string): Promise<AccountData> {
   try {
     const supabase = await createSupabaseServerClient()
-    const [linksResult, entitlementsResult, ordersResult, rewardsResult, giftCardsResult, votesResult] = await Promise.all([
+    const [linksResult, entitlementsResult, ordersResult, rewardsResult, giftCardUpdates, votesResult] = await Promise.all([
       supabase
         .from("minecraft_account_links")
         .select("id,minecraft_uuid,minecraft_username,platform,status,verified_at,expires_at,created_at")
@@ -329,13 +269,7 @@ async function getAccountData(): Promise<AccountData> {
         .select("id,source,reward_key,status,created_at,delivered_at,failed_at,payload")
         .order("created_at", { ascending: false })
         .limit(50),
-      // Gift cards the signed-in user purchased (owner-read RLS). Lets them
-      // reveal/copy the code from their account page.
-      supabase
-        .from("gift_cards")
-        .select("id,code,balance_cents,original_balance_cents,status,created_at,redeemed_at")
-        .order("created_at", { ascending: false })
-        .limit(20),
+      purchaserGiftCardUpdates(userId),
       supabase
         .from("vote_streaks")
         .select("current_streak,longest_streak,monthly_votes,total_votes,last_vote_at,minecraft_username")
@@ -357,10 +291,7 @@ async function getAccountData(): Promise<AccountData> {
       entitlements: (entitlementsResult.data ?? []) as EntitlementRow[],
       orders: (ordersResult.data ?? []) as OrderRow[],
       rewards: (rewardsResult.data ?? []) as RewardRow[],
-      // Gift cards are best-effort — never fail the whole page if the lifecycle
-      // migration hasn't landed in the target DB yet.
-      giftCards: (giftCardsResult.data ?? []) as GiftCardRow[],
-      giftCardStates: await purchaserGiftCardStates(),
+      giftCardUpdates,
       voteStreak: (votesResult.data ?? null) as VoteStreakRow | null,
       failed
     }
@@ -370,8 +301,7 @@ async function getAccountData(): Promise<AccountData> {
       entitlements: [],
       orders: [],
       rewards: [],
-      giftCards: [],
-      giftCardStates: {},
+      giftCardUpdates: [],
       voteStreak: null,
       failed: true
     }
@@ -437,7 +367,7 @@ export default async function AccountPage() {
           </div>
         </header>
 
-        {user ? <SignedInAccount /> : <SignedOutAccount />}
+        {user ? <SignedInAccount userId={user.id} /> : <SignedOutAccount />}
       </div>
     </section>
   )
@@ -453,8 +383,8 @@ function SignedOutAccount() {
   )
 }
 
-async function SignedInAccount() {
-  const data = await getAccountData()
+async function SignedInAccount({ userId }: { userId: string }) {
+  const data = await getAccountData(userId)
   const verifiedLink = data.links.find((link) => link.status === "verified")
   const pendingLink = data.links.find((link) => link.status === "pending")
   // CURRENT ownership, not historical. `activeEntitlementSlugs` is the same
@@ -584,18 +514,7 @@ async function SignedInAccount() {
               </ul>
             </section>
 
-            <GiftCardCodes
-              cards={data.giftCards.map((card) => ({
-                id: card.id,
-                code: card.code,
-                balanceCents: card.balance_cents,
-                originalCents: card.original_balance_cents,
-                status: card.status,
-                createdAt: card.created_at,
-                redeemedAt: card.redeemed_at,
-                refundState: data.giftCardStates[card.id] ?? null
-              }))}
-            />
+            <GiftCardUpdates updates={data.giftCardUpdates} />
 
             {/* Everything above is CURRENT state; everything below is history.
                 The rule is the separation — previously both sat in identical

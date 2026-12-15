@@ -5,27 +5,15 @@ export const metadata: Metadata = {
   description: "Terms for RealFiction gift cards and gift-card store credit."
 }
 
-/**
- * Gift card terms — DRAFT.
- *
- * Written from the owner's stated policy. It has not been through legal review,
- * and the page says so plainly rather than implying an approval that has not
- * happened. Gift cards are not purchasable, so nobody can currently agree to
- * these terms at checkout.
- */
 export default function GiftCardTermsPage() {
   return (
     <section className="container-shell py-16 md:py-24">
       <div className="mx-auto max-w-2xl">
         <h1 className="display-font text-3xl font-semibold sm:text-4xl">Gift Card Terms</h1>
 
-        <div className="mt-4 rounded-lg border border-amber-200/25 bg-amber-200/8 p-4">
-          <p className="text-sm font-semibold text-amber-100">Draft — not yet in effect</p>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            RealFiction gift cards are not currently available for purchase. These terms are a draft
-            and are subject to final legal review before any gift card is sold.
-          </p>
-        </div>
+        <p className="mt-4 text-sm text-muted-foreground">
+          Published <time dateTime="2026-12-15">December 15, 2026</time>
+        </p>
 
         <div className="mt-10 space-y-8 text-sm leading-7 text-muted-foreground">
           <section>

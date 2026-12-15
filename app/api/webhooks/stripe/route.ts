@@ -28,10 +28,9 @@ import {
   markWebhookEventProcessed,
   persistWebhookEvent,
   recordPaymentReview,
-  releaseStoreCredit,
   revokeOrderWithRefundOutbox
 } from "@/lib/store-server"
-import { verifyPaymentFacts, type VerifiedPaymentFacts } from "@/lib/store/payment-facts"
+import { sessionBoundOrderId, verifyPaymentFacts, type VerifiedPaymentFacts } from "@/lib/store/payment-facts"
 import { fulfilVerifiedPayment } from "@/lib/store/fulfil-verified-payment"
 import {
   giftCardForOrder,
@@ -96,23 +95,11 @@ async function verifyStripeSignature(request: Request, payload: string) {
   return signatures.some((candidate) => constantTimeEqual(candidate, expected))
 }
 
-/**
- * Resolves the internal order for a refund/dispute from trusted server records.
- * Event metadata is only a hint; the PaymentIntent recorded on the order at
- * fulfilment time is the authority.
- */
-async function resolveOrderId(
-  paymentIntentId: string | null,
-  object: Record<string, unknown>
-): Promise<string | null> {
-  const metadata = (object.metadata ?? {}) as Record<string, string | undefined>
-  if (paymentIntentId) {
-    const fromPayment = await findOrderIdByPaymentId("stripe", paymentIntentId)
-    if (fromPayment) {
-      return fromPayment
-    }
-  }
-  return typeof metadata.order_id === "string" && metadata.order_id ? metadata.order_id : null
+// Refunds and disputes may affect access or stored value. Only a provider
+// payment recorded at fulfilment can link one to an order. Event metadata
+// alone must never trigger a revocation, freeze or reinstatement.
+async function resolveOrderId(paymentIntentId: string | null): Promise<string | null> {
+  return paymentIntentId ? findOrderIdByPaymentId("stripe", paymentIntentId) : null
 }
 
 /**
@@ -216,21 +203,23 @@ export async function POST(request: Request) {
             providerEventId: event.id,
             eventType: event.type,
             reason: "fulfillment_order_not_found",
-            orderId: action.orderId,
+            // The audit row's order_id is a foreign key. Keep the unmatched
+            // reference in details so a missing order can still be reviewed.
+            detail: { reported_order_id: action.orderId },
             paymentIntentId: action.paymentIntentId
           })
           break
         }
 
         const facts: VerifiedPaymentFacts = {
-          orderId: action.orderId,
+          orderId: sessionBoundOrderId(object) ?? "",
           provider: "stripe",
           sessionId: typeof object.id === "string" && object.id.startsWith("cs_") ? object.id : null,
           paymentIntentId: action.paymentIntentId,
           chargeId: readChargeId(object),
           receiptUrl: readReceiptUrl(object),
-          amountPaidCents: Number(object.amount_total ?? Number.NaN),
-          currency: typeof object.currency === "string" ? object.currency : expectation.currency,
+          amountPaidCents: typeof object.amount_total === "number" ? object.amount_total : Number.NaN,
+          currency: typeof object.currency === "string" ? object.currency : "",
           paymentStatus: typeof object.payment_status === "string" ? object.payment_status : "",
           liveMode: environment === "live",
           evidence: { kind: "webhook", providerEventId: event.id }
@@ -287,16 +276,29 @@ export async function POST(request: Request) {
       }
 
       case "release": {
-        // Release the credit hold first, then close the order. Both are
-        // idempotent, and release_store_credit_for_order writes an
-        // exactly-once ledger entry keyed by order id.
-        await releaseStoreCredit(action.orderId)
+        const expectation = await getOrderExpectation(action.orderId)
+        // Never release a different cart's credit on metadata alone. Stripe
+        // reports complete/unpaid for a failed asynchronous payment.
+        if (!expectation || !expectation.sessionId || object.id !== expectation.sessionId ||
+          sessionBoundOrderId(object) !== expectation.orderId ||
+          object.status !== (action.reason === "expired" ? "expired" : "complete") ||
+          object.payment_status !== "unpaid" || object.amount_total !== expectation.paymentDueCents ||
+          typeof object.currency !== "string" || object.currency.toUpperCase() !== expectation.currency.toUpperCase()) {
+          await recordPaymentReview({
+            providerEventId: event.id, eventType: event.type, reason: "unpaid_session_mismatch",
+            orderId: expectation?.orderId, detail: { priority: "high" }
+          })
+          break
+        }
+        if (expectation.status !== "pending") break
+        // The RPC locks the pending row and releases credit and closes the
+        // order together, even if another event arrives concurrently.
         await markOrderUnpaidClosed(action.orderId, action.reason)
         break
       }
 
       case "revoke": {
-        const orderId = action.orderId ?? (await resolveOrderId(action.paymentIntentId, object))
+        const orderId = await resolveOrderId(action.paymentIntentId)
 
         // ---- GIFT-CARD DISPATCH, BEFORE ANY ORDINARY REVOCATION ----------
         // `revoke_order` reverses entitlements and queues RealCore rewards. A
@@ -434,7 +436,9 @@ export async function POST(request: Request) {
             order_id: orderId,
             operation_key: action.operationKey
           })
-          break
+          // A prior delivery can commit the revocation and then fail to
+          // record its review. Repair that event's idempotent audit entry.
+          if (!persisted.duplicate) break
         }
 
         await recordPaymentReview({
@@ -449,7 +453,7 @@ export async function POST(request: Request) {
       }
 
       case "manual_review": {
-        const orderId = await resolveOrderId(action.paymentIntentId, object)
+        const orderId = await resolveOrderId(action.paymentIntentId)
 
         // A dispute CLOSING on a gift-card purchase decides whether the frozen
         // value comes back. Only an authoritative win unfreezes.
@@ -477,16 +481,14 @@ export async function POST(request: Request) {
       }
 
       case "record_only": {
-        const orderId = await resolveOrderId(
-          typeof object.payment_intent === "string" ? object.payment_intent : null,
-          object
-        )
+        const paymentIntentId = typeof object.payment_intent === "string" ? object.payment_intent : null
+        const orderId = await resolveOrderId(paymentIntentId)
         await recordPaymentReview({
           providerEventId: event.id,
           eventType: event.type,
           reason: action.reason,
           orderId,
-          paymentIntentId: typeof object.payment_intent === "string" ? object.payment_intent : null,
+          paymentIntentId,
           detail: { status: object.status ?? null }
         })
         break
@@ -501,8 +503,8 @@ export async function POST(request: Request) {
     await markWebhookEventProcessed("stripe", event.id)
 
     return Response.json({ received: true })
-  } catch (error) {
-    console.error("stripe_webhook_error", error)
+  } catch {
+    console.error("stripe_webhook_error", { event_type: event.type, event_id: event.id })
     return safeJsonError("Webhook could not be processed.", 500)
   }
 }

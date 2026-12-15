@@ -72,11 +72,12 @@ globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
   throw new Error(`unexpected network call: ${String(url)}`)
 }) as never as typeof fetch
 
-process.env.STRIPE_SECRET_KEY = "sk_test_not_a_real_key_for_tests"
+process.env.STRIPE_SECRET_KEY = "sk_live_fixture"
+process.env.STRIPE_WEBHOOK_SECRET = "whsec_fixture"
 // Gift-card paths refuse outright without this: the abuse controls are
 // mandatory, not best-effort. A test-only value, never a secret.
 process.env.ABUSE_SUBJECT_PEPPER = "test-pepper-not-a-secret"
-process.env.STRIPE_ENVIRONMENT = "test"
+process.env.STRIPE_ENVIRONMENT = "live"
 process.env.NEXT_PUBLIC_SITE_URL = "https://realfiction.live"
 process.env.GIFT_CARD_CLAIM_PEPPER = "a".repeat(64)
 process.env.GIFT_CARD_ENCRYPTION_KEY = "0".repeat(64)
@@ -158,7 +159,8 @@ const giftAvailable = (userId: string) =>
 const ledger = (userId: string) =>
   Number(sql(DB, `select coalesce(sum(delta_cents),0) from public.store_credit_ledger where user_id='${userId}'`))
 const rewardsFor = (userId: string) =>
-  rows(DB, `select reward_key, status::text from public.reward_queue where user_id = '${userId}'`)
+  rows(DB, `select reward_key, status::text, payload->'metadata'->>'luckperms_permission' as permission,
+    payload->>'duration_days' as days from public.reward_queue where user_id = '${userId}'`)
 const entitlementsFor = (userId: string) =>
   rows(
     DB,
@@ -174,10 +176,10 @@ function resetStripe() {
 }
 
 // ===========================================================================
-// FLOW A — store-credit-only: $25.00 - $12.99 = $12.01
+// FLOW A — store-credit-only: $25.00 - $7.99 = $17.01
 // ===========================================================================
 
-test("$25 gift credit buys realvip_3m through the REAL checkout route, leaving $12.01", async () => {
+test("$25 gift credit buys realpets_3m through the REAL checkout route, leaving $17.01", async () => {
   resetStripe()
   const email = `a${seq}@e.test`
   const userId = account(email)
@@ -189,7 +191,7 @@ test("$25 gift credit buys realvip_3m through the REAL checkout route, leaving $
     provider: "stripe",
     checkoutAttemptId: attemptId(),
     applyStoreCredit: true,
-    items: [{ productId: "realvip-3m", quantity: 1 }]
+    items: [{ productId: "realpets-3m", quantity: 1 }]
   })
   const body = (await response.json()) as { completed?: boolean; orderId?: string; error?: string }
 
@@ -204,14 +206,14 @@ test("$25 gift credit buys realvip_3m through the REAL checkout route, leaving $
      from public.orders where id='${orderId}'`
   )[0]
 
-  assert.equal(order.total_cents, 1299, "the route used the DATABASE price, not a client value")
-  assert.equal(order.store_credit_applied_cents, 1299)
+  assert.equal(order.total_cents, 799, "the route used the DATABASE price, not a client value")
+  assert.equal(order.store_credit_applied_cents, 799)
   assert.equal(order.payment_due_cents, 0)
   assert.equal(order.status, "fulfilled")
 
   // THE NUMBER.
-  assert.equal(giftAvailable(userId), 1201, "$25.00 - $12.99 = $12.01 of gift-origin credit remains")
-  assert.equal(ledger(userId), 1201, "and the LEDGER reconciles to the same cent")
+  assert.equal(giftAvailable(userId), 1701, "$25.00 - $7.99 = $17.01 of gift-origin credit remains")
+  assert.equal(ledger(userId), 1701, "and the LEDGER reconciles to the same cent")
 
   // The reservation was allocated to the gift-origin lot, and consumed.
   const consumed = Number(
@@ -221,18 +223,20 @@ test("$25 gift credit buys realvip_3m through the REAL checkout route, leaving $
        where order_id='${orderId}' and state='consumed'`
     )
   )
-  assert.equal(consumed, 1299, "exactly $12.99 was consumed from the gift-origin lot")
+  assert.equal(consumed, 799, "exactly $7.99 was consumed from the gift-origin lot")
 
   // Ordinary product outcome, untouched by how it was paid for.
   const entitlements = entitlementsFor(userId)
-  const vip = entitlements.find((e: { entitlement_key: string }) => e.entitlement_key === "product:realvip-3m")
-  assert.ok(vip, "the RealVIP entitlement was granted")
-  assert.equal(vip.status, "active")
-  assert.equal(vip.three_months, true, "the existing three-month stacking rule applied")
+  const pets = entitlements.find((e: { entitlement_key: string }) => e.entitlement_key === "product:realpets-3m")
+  assert.ok(pets, "the RealPets entitlement was granted")
+  assert.equal(pets.status, "active")
+  assert.equal(pets.three_months, true, "the existing three-month stacking rule applied")
 
   const rewards = rewardsFor(userId)
   assert.equal(rewards.length, 1, "exactly ONE RealCore reward")
-  assert.equal(rewards[0].reward_key, "store.realvip-3m")
+  assert.equal(rewards[0].reward_key, "store.realpets-3m")
+  assert.equal(rewards[0].permission, "realfiction.pets.pack")
+  assert.equal(rewards[0].days, "90")
   assert.ok(
     !rewards.some((r: { reward_key: string }) => /gift/i.test(r.reward_key)),
     "NO gift-card reward"
@@ -249,7 +253,7 @@ test("the client cannot name a price, a lot, a gift card, or a ledger entry", as
     provider: "stripe",
     checkoutAttemptId: attemptId(),
     applyStoreCredit: true,
-    items: [{ productId: "realvip-3m", quantity: 1 }],
+    items: [{ productId: "realpets-3m", quantity: 1 }],
     // All ignored: the schema strips unknown keys and the server re-resolves.
     priceCents: 1,
     totalCents: 1,
@@ -262,9 +266,9 @@ test("the client cannot name a price, a lot, a gift card, or a ledger entry", as
 
   assert.equal(response.status, 200)
   const order = rows(DB, `select total_cents, store_credit_applied_cents from public.orders where id='${body.orderId}'`)[0]
-  assert.equal(order.total_cents, 1299, "the authoritative price won")
-  assert.equal(order.store_credit_applied_cents, 1299, "the server computed the credit, not the client")
-  assert.equal(giftAvailable(userId), 1201)
+  assert.equal(order.total_cents, 799, "the authoritative price won")
+  assert.equal(order.store_credit_applied_cents, 799, "the server computed the credit, not the client")
+  assert.equal(giftAvailable(userId), 1701)
 })
 
 test("replaying the same checkout attempt consumes nothing further", async () => {
@@ -278,7 +282,7 @@ test("replaying the same checkout attempt consumes nothing further", async () =>
     provider: "stripe",
     checkoutAttemptId: attempt,
     applyStoreCredit: true,
-    items: [{ productId: "realvip-3m", quantity: 1 }]
+    items: [{ productId: "realpets-3m", quantity: 1 }]
   }
 
   await post(cart)
@@ -292,10 +296,10 @@ test("replaying the same checkout attempt consumes nothing further", async () =>
 })
 
 // ===========================================================================
-// FLOW B — mixed payment: $12.99 - $5.00 = $7.99 through Stripe
+// FLOW B — mixed payment: $7.99 - $5.00 = $2.99 through Stripe
 // ===========================================================================
 
-test("$5 gift credit leaves exactly $7.99 for Stripe, unconsumed until paid", async () => {
+test("$5 gift credit leaves exactly $2.99 for Stripe, unconsumed until paid", async () => {
   resetStripe()
   const email = `d${seq}@e.test`
   const userId = account(email)
@@ -305,7 +309,7 @@ test("$5 gift credit leaves exactly $7.99 for Stripe, unconsumed until paid", as
     provider: "stripe",
     checkoutAttemptId: attemptId(),
     applyStoreCredit: true,
-    items: [{ productId: "realvip-3m", quantity: 1 }]
+    items: [{ productId: "realpets-3m", quantity: 1 }]
   })
   const body = (await response.json()) as { checkoutUrl?: string; orderId?: string; error?: string }
 
@@ -315,8 +319,8 @@ test("$5 gift credit leaves exactly $7.99 for Stripe, unconsumed until paid", as
 
   // THE NUMBER.
   const encoded = stripe.requests[0]
-  assert.match(encoded, /unit_amount%5D=799/, "STRIPE IS ASKED FOR EXACTLY $7.99")
-  assert.ok(!encoded.includes("=1299"), "never the full $12.99")
+  assert.match(encoded, /unit_amount%5D=299/, "STRIPE IS ASKED FOR EXACTLY $2.99")
+  assert.ok(!encoded.includes("=799"), "never the full $7.99")
 
   const orderId = body.orderId as string
   const order = rows(
@@ -324,7 +328,7 @@ test("$5 gift credit leaves exactly $7.99 for Stripe, unconsumed until paid", as
     `select payment_due_cents, store_credit_applied_cents, status::text as status
      from public.orders where id='${orderId}'`
   )[0]
-  assert.equal(order.payment_due_cents, 799)
+  assert.equal(order.payment_due_cents, 299)
   assert.equal(order.store_credit_applied_cents, 500)
   assert.equal(order.status, "pending")
 
@@ -354,7 +358,9 @@ test("$5 gift credit leaves exactly $7.99 for Stripe, unconsumed until paid", as
 
   const rewards = rewardsFor(userId)
   assert.equal(rewards.length, 1)
-  assert.equal(rewards[0].reward_key, "store.realvip-3m")
+  assert.equal(rewards[0].reward_key, "store.realpets-3m")
+  assert.equal(rewards[0].permission, "realfiction.pets.pack")
+  assert.equal(rewards[0].days, "90")
 
   // Replay.
   sql(DB, `select public.fulfill_paid_order_with_outbox('${orderId}','pi_route','ch_route',null)`)
@@ -383,10 +389,59 @@ test("a Stripe session failure releases exactly the $5 reservation", async () =>
     provider: "stripe",
     checkoutAttemptId: attemptId(),
     applyStoreCredit: true,
-    items: [{ productId: "realvip-3m", quantity: 1 }]
+    items: [{ productId: "realpets-3m", quantity: 1 }]
   })
 
   assert.ok(response.status >= 400, "the checkout must fail")
   assert.equal(giftAvailable(userId), 500, "THE $5.00 CAME BACK to its lot")
   assert.equal(ledger(userId), 500, "and the ledger agrees")
+})
+
+test("Bedrock delivery binds the same verified player to the attempt, order, entitlement and reward", async () => {
+  resetStripe()
+  const email = `bedrock${seq}@e.test`
+  const userId = account(email)
+  await claimGiftCard(email, 2500)
+  const cart = {
+    provider: "stripe",
+    checkoutAttemptId: attemptId(),
+    applyStoreCredit: true,
+    items: [{ productId: "realpets-3m", quantity: 1 }],
+    // The authoritative identity must come from the authenticated account.
+    minecraftUsername: "WrongPlayer",
+    minecraftUuid: "00000000-0000-4000-8000-000000009999"
+  }
+  const name = ".AB_def1234567890"
+  const uuid = "00000000-0000-0000-0000-000000000123"
+  sql(DB, `update public.minecraft_account_links
+    set platform='bedrock', minecraft_username='${name}', minecraft_uuid=null
+    where user_id='${userId}'`)
+
+  assert.equal((await post(cart)).status, 409)
+  assert.equal((await post({ ...cart, isGift: true, giftRecipient: "OtherPlayer" })).status, 400)
+  assert.equal(sql(DB, `select count(*) from public.orders where user_id='${userId}'`), "0")
+  assert.equal(sql(DB, `select count(*) from public.checkout_attempts where user_id='${userId}'`), "0")
+  assert.equal(giftAvailable(userId), 2500)
+  assert.deepEqual(rewardsFor(userId), [])
+
+  sql(DB, `update public.minecraft_account_links set minecraft_uuid='${uuid}' where user_id='${userId}'`)
+  const response = await post(cart)
+  assert.equal(response.status, 200)
+  const { orderId } = await response.json()
+  assert.equal(giftAvailable(userId), 1701)
+  assert.deepEqual(stripe.requests, [])
+  assert.match(sql(DB, `select cart_fingerprint from public.checkout_attempts where user_id='${userId}'`), /mc:00000000-0000-0000-0000-000000000123/)
+  const identities = rows(DB, `
+    select o.minecraft_username as buyer, o.minecraft_uuid as buyer_id,
+           e.minecraft_username as owner, e.minecraft_uuid as owner_id,
+           r.minecraft_username as recipient, r.minecraft_uuid as recipient_id
+    from public.orders o
+    join public.order_items i on i.order_id=o.id
+    join public.entitlements e on e.order_item_id=i.id and e.status='active'
+    join public.reward_queue r on r.source_id=i.id and r.source='store' and r.status='pending'
+    where o.id='${orderId}' and o.status='fulfilled' and o.gifted_to_minecraft_username is null
+      and o.user_id='${userId}' and e.user_id=o.user_id and r.user_id=o.user_id`)
+  assert.deepEqual(identities, [{
+    buyer: name, buyer_id: uuid, owner: name, owner_id: uuid, recipient: name, recipient_id: uuid
+  }])
 })

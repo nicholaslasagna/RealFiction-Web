@@ -10,7 +10,7 @@
 // the account page selects. If those shapes change, this file stops compiling,
 // which is the point.
 
-import type { GiftCardEntry } from "@/components/gift-card-codes"
+import type { PurchaserRefundState } from "@/lib/gift-card/customer-state"
 import type { PurchaseRow } from "@/components/account/purchase-history"
 import type { EntitlementView } from "@/lib/store/access-view"
 
@@ -55,7 +55,7 @@ type RefundFixture = {
   surface: "refunds"
   title: string
   note: string
-  cards: GiftCardEntry[]
+  cards: { state: PurchaserRefundState | null }[]
   /** What the RECIPIENT of a gift card sees about their own credit. */
   hold: {
     holdCents: number
@@ -80,59 +80,12 @@ export type PreviewFixture =
 // purchaser sees four distinguishable words and NOTHING about what the
 // recipient did with the money.
 
-const REFUND_CARDS: GiftCardEntry[] = [
-  {
-    id: "aaaaaaaa-0000-4000-8000-000000000001",
-    code: null,
-    balanceCents: 0,
-    originalCents: 2500,
-    status: "void",
-    createdAt: LAST_MONTH,
-    redeemedAt: null,
-    refundState: "refunded"
-  },
-  {
-    id: "aaaaaaaa-0000-4000-8000-000000000002",
-    code: null,
-    balanceCents: 5000,
-    originalCents: 5000,
-    status: "active",
-    createdAt: LAST_MONTH,
-    redeemedAt: null,
-    refundState: "refund_processing"
-  },
-  {
-    id: "aaaaaaaa-0000-4000-8000-000000000003",
-    code: null,
-    balanceCents: 1201,
-    originalCents: 2500,
-    status: "active",
-    createdAt: LAST_MONTH,
-    redeemedAt: null,
-    // The recipient spent $12.99 of this one. The badge must not say so.
-    refundState: "refund_review"
-  },
-  {
-    id: "aaaaaaaa-0000-4000-8000-000000000004",
-    code: null,
-    balanceCents: 10000,
-    originalCents: 10000,
-    status: "active",
-    createdAt: LAST_MONTH,
-    redeemedAt: null,
-    refundState: "disputed"
-  },
-  {
-    id: "aaaaaaaa-0000-4000-8000-000000000005",
-    code: null,
-    balanceCents: 2500,
-    originalCents: 2500,
-    status: "active",
-    createdAt: LAST_MONTH,
-    redeemedAt: null,
-    // Nothing has happened to this one. It must render NO refund block.
-    refundState: null
-  }
+const REFUND_CARDS: RefundFixture["cards"] = [
+  { state: "refunded" },
+  { state: "refund_processing" },
+  { state: "refund_review" },
+  { state: "disputed" },
+  { state: null }
 ]
 
 // -- Orders -------------------------------------------------------------------

@@ -12,6 +12,7 @@
 //
 // The body lives in lib/worker-scheduled.ts so it can be executed by tests; this
 // file must stay thin enough to be obviously correct by reading it.
+import { withCustomerRedirect } from "../lib/customer-redirect"
 import { runScheduledJobs, type ScheduledCtx, type ScheduledEnv } from "../lib/worker-scheduled"
 import { fulfilVerifiedPayment } from "../lib/store/fulfil-verified-payment"
 
@@ -24,7 +25,7 @@ import openNextWorker from "../.open-next/worker.js"
 type ScheduledController = { scheduledTime: number; cron: string }
 
 export default {
-  fetch: openNextWorker.fetch,
+  fetch: withCustomerRedirect(openNextWorker.fetch),
 
   async scheduled(controller: ScheduledController, env: ScheduledEnv, ctx: ScheduledCtx) {
     // Both jobs are registered with ctx.waitUntil inside, so neither is

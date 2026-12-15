@@ -259,7 +259,7 @@ export type GiftCardFeatureEnv = {
  */
 export function evaluateGiftCardAvailability(
   env: GiftCardFeatureEnv,
-  checks: { cryptoConfigured: boolean }
+  checks: { cryptoConfigured: boolean; stripeConfigured: boolean }
 ): { available: boolean; reason: string } {
   if ((env.STORE_GIFT_CARDS_ENABLED ?? "").trim().toLowerCase() !== "true") {
     return { available: false, reason: "feature_disabled" }
@@ -280,6 +280,9 @@ export function evaluateGiftCardAvailability(
   // decision, and this code has no basis to assume either answer.
   if ((env.GIFT_CARD_TAX_TREATMENT_REVIEWED ?? "").trim() !== "no_tax_at_sale") {
     return { available: false, reason: "tax_treatment_unreviewed" }
+  }
+  if (!checks.stripeConfigured) {
+    return { available: false, reason: "stripe_unconfigured" }
   }
   // The abuse controls are MANDATORY and the checkout route fails closed on a
   // missing pepper. Without this check the storefront would happily render a

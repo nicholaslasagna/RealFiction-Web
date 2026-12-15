@@ -56,7 +56,7 @@ export function formatDate(value: string | null) {
  * A gift card is not a RealCore reward and is never "ready in-game": nothing is
  * delivered to a Minecraft server, so the ordinary fulfilment wording is wrong
  * for it. The delivery is an email carrying a private claim link, and the
- * meaningful states are sent and claimed.
+ * purchaser only sees issuance and payment status.
  */
 export function isGiftCardOrderRow(order: { order_items?: PurchaseItem[] | null }): boolean {
   return (order.order_items ?? []).some((item) => {
@@ -71,10 +71,8 @@ export function orderLabel(status: string, isGiftCard = false) {
       draft: "Not started",
       pending: "Waiting for checkout",
       paid: "Sending",
-      // The card exists and its delivery email has been queued. "Sent" is what
-      // the purchaser can actually act on; whether the recipient has claimed it
-      // is the recipient's business and is not reported here.
-      fulfilled: "Sent",
+      // Issuance queues the email. This says nothing about delivery or use.
+      fulfilled: "Issued",
       refunded: "Refunded",
       chargeback: "Closed",
       cancelled: "Cancelled",
@@ -167,7 +165,8 @@ export function PurchaseRowCard({ order }: { order: PurchaseRow }) {
   const firstItem = order.order_items?.[0]
   const itemName = firstItem?.product_snapshot?.name ?? "Store item"
   const moreItems = Math.max((order.order_items?.length ?? 1) - 1, 0)
-  const giftedTo = order.gifted_to_minecraft_username
+  const giftCard = isGiftCardOrderRow(order)
+  const giftedTo = giftCard ? null : order.gifted_to_minecraft_username
 
   return (
     <div className="rounded-lg border border-white/10 bg-black/24 p-4" data-testid="purchase-row">
@@ -185,7 +184,7 @@ export function PurchaseRowCard({ order }: { order: PurchaseRow }) {
             </p>
           ) : null}
         </div>
-        <OrderStatusBadge status={order.status} isGiftCard={isGiftCardOrderRow(order)} />
+        <OrderStatusBadge status={order.status} isGiftCard={giftCard} />
       </div>
       <OrderAccounting order={order} />
     </div>

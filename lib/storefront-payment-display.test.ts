@@ -73,7 +73,13 @@ test("the cart validity gate uses the MERCHANDISE subtotal, not the post-credit 
   // would charge. Gating on dueCents would wrongly disable checkout for a
   // positive-value cart fully covered by store credit.
   assert.match(storefront, /const total = cartLines\.reduce\(\(sum, item\) => sum \+ item\.total, 0\)/)
-  assert.match(storefront, /const dueCents = total - creditToApply/)
+  assert.match(storefront, /const \{ creditCents: creditToApply, dueCents \} = computeCreditApplication\(/)
   assert.match(storefront, /const hasPayableCart = cartLines\.length > 0 && total > 0/)
   assert.doesNotMatch(storefront, /hasPayableCart = [^\n]*dueCents/)
+})
+
+test("ordinary checkout requires a linked Minecraft account and sends no recipient", () => {
+  assert.match(storefront, /const deliveryReady = Boolean\(linkedUsername\?\.trim\(\)\)/)
+  assert.doesNotMatch(storefront, /giftRecipient|\bisGift\b|Send as (?:a )?gift/i)
+  assert.match(storefront, /<GiftCardPurchaseForm buyerEmail=/)
 })

@@ -162,12 +162,12 @@ test("copy uses US spelling", () => {
   }
 })
 
-test("every product carries the exact approved description", () => {
-  const realvip = CATALOG.find((product) => product.id === "realvip")
-  assert.equal(
-    realvip?.description,
-    "Cosmetic supporter access for the RealFiction Minecraft network, including supporter profile style, chat flair, and lobby cosmetic perks. No gameplay or competitive advantages."
-  )
+test("descriptions match the lobby features and paused ranks", () => {
+  for (const product of CATALOG.filter((row) => row.category === "supporter")) {
+    assert.match(product.description, /temporarily unavailable/)
+  }
+  assert.match(CATALOG.find((p) => p.id === "username_colors")!.description, /lobby player list/)
+  assert.doesNotMatch(JSON.stringify(CATALOG), /Discord supporter|seasonal skins|profile effects/i)
   const flight = CATALOG.find((product) => product.id === "lobby_flight")
   assert.match(flight?.description ?? "", /does not apply to survival, Factions, PvP, BedWars/)
 })

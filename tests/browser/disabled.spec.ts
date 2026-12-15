@@ -34,10 +34,11 @@ test.describe("store with gift cards disabled", () => {
     expect(body).not.toMatch(/or gift cards/i)
   })
 
-  test("the terms page is reachable and marked a draft", async ({ page }) => {
+  test("published terms remain available even when new purchases are disabled", async ({ page }) => {
     const response = await page.goto("/legal/gift-cards")
     expect(response?.status()).toBe(200)
-    await expect(page.getByText(/draft — not yet in effect/i)).toBeVisible()
+    await expect(page.getByText(/draft|not yet in effect/i)).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Gift Card Terms", exact: true })).toBeVisible()
     await expect(page.getByText(/not redeemable for cash except where required by law/i)).toBeVisible()
   })
 

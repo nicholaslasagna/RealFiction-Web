@@ -190,11 +190,33 @@ test.describe("gift-card purchase form", () => {
     await page.getByLabel(/your name/i).fill("Nicholas")
     await page.getByRole("button", { name: /buy .* gift card/i }).click()
 
-    const alert = page.locator("[aria-live=polite]")
+    const alert = page.locator("form").filter({ has: page.getByLabel(/recipient email/i) }).locator("[aria-live=polite]")
     await expect(alert).toContainText(/nothing has been charged/i)
     // The customer's input survives the failure.
     await expect(page.getByLabel(/your name/i)).toHaveValue("Nicholas")
     await expect(page.getByRole("button", { name: /buy .* gift card/i })).toBeEnabled()
+  })
+
+  test("a lost response retries the same gift once and an edited recipient starts a new attempt", async ({ page }) => {
+    const ids: string[] = []
+    await page.route("**/api/store/gift-cards/checkout", async (route) => {
+      ids.push(route.request().postDataJSON().checkoutAttemptId)
+      await route.abort("failed")
+    })
+    await page.goto("/store")
+    const recipient = page.getByLabel(/recipient email/i)
+    const buy = page.getByRole("button", { name: /buy .* gift card/i })
+    for (const address of ["one@example.test", "one@example.test", "two@example.test"]) {
+      await recipient.fill(address)
+      await buy.click()
+      await expect(page.getByText(/could not reach checkout/i)).toBeVisible()
+      await expect(buy).toBeEnabled()
+    }
+    expect(ids).toHaveLength(3)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+    expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).not.toContain("@example.test")
   })
 
   test("a network failure does not claim success", async ({ page }) => {
@@ -204,7 +226,7 @@ test.describe("gift-card purchase form", () => {
     await page.getByLabel(/recipient email/i).fill("friend@example.com")
     await page.getByRole("button", { name: /buy .* gift card/i }).click()
 
-    await expect(page.locator("[aria-live=polite]")).toContainText(/nothing has been charged/i)
+    await expect(page.locator("form").filter({ has: page.getByLabel(/recipient email/i) }).locator("[aria-live=polite]")).toContainText(/nothing has been charged/i)
   })
 
   test("grapheme limits are counted and surfaced", async ({ page }) => {
@@ -237,6 +259,6 @@ test.describe("gift-card purchase form", () => {
     await page.goto("/store")
     await page.getByRole("link", { name: /gift card terms/i }).click()
     await expect(page).toHaveURL(/\/legal\/gift-cards$/)
-    await expect(page.getByText(/draft — not yet in effect/i)).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Gift Card Terms", exact: true })).toBeVisible()
   })
 })

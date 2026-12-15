@@ -27,6 +27,9 @@ const PREVIEW_PORT = 3313
 /** Obviously fake, and never valid anywhere. */
 const TEST_ONLY_ENV = {
   STORE_GIFT_CARDS_ENABLED: "true",
+  STRIPE_ENVIRONMENT: "test",
+  STRIPE_SECRET_KEY: "sk_test_browser_fixture",
+  STRIPE_WEBHOOK_SECRET: "whsec_browser_fixture",
   // Required by the storefront gate: without it gift cards stay in Coming Soon,
   // because the checkout route would refuse every submission.
   ABUSE_SUBJECT_PEPPER: "playwright-pepper-not-a-secret",
