@@ -10,7 +10,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/server"
 
 export const metadata: Metadata = {
   title: "Vote",
-  description: "Vote for RealFiction, track cooldowns, streaks, rewards, monthly top voters, and progress milestones."
+  description: "Vote for RealFiction and track site cooldowns, your streak and monthly in-game bonuses."
 }
 
 // Per-user cooldowns are read per request, so the page can't be statically cached.
@@ -68,7 +68,9 @@ async function getVoteReadiness(now: Date): Promise<VoteReadiness> {
       const site = Array.isArray(row.vote_sites) ? row.vote_sites[0] : row.vote_sites
       const slug = site?.slug
       if (!slug || slug in readyBySlug) continue
-      const readyAt = Date.parse(row.voted_at) + (site.cooldown_hours ?? 24) * 3_600_000
+      const hours = site.cooldown_hours ?? voteSites.find((entry) => entry.slug === slug)?.cooldownHours
+      if (hours == null) continue
+      const readyAt = Date.parse(row.voted_at) + hours * 3_600_000
       if (!Number.isFinite(readyAt)) return { state: "unavailable" }
       readyBySlug[slug] = readyAt
     }
@@ -121,7 +123,7 @@ export default async function VotePage() {
                 Vote for RealFiction
               </h1>
               <p className="mt-3 max-w-xl text-base leading-7 text-muted-foreground">
-                Ten lists, one streak. Every vote is free and takes a few seconds.
+                Every confirmed vote earns in-game money and counts toward a monthly bonus.
               </p>
             </div>
 
@@ -242,7 +244,7 @@ export default async function VotePage() {
                     <div className="h-full bg-amber-200/80" style={{ width: `${progress}%` }} />
                   </div>
                   <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    Your next reward is <span className="text-white">{nextMilestone.reward}</span>.
+                    Reach {nextMilestone.votes} votes to earn your <span className="text-white">{nextMilestone.reward}</span>.
                   </p>
                 </div>
               ) : null}

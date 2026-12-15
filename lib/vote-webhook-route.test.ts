@@ -9,6 +9,12 @@ mock.module("server-only", { namedExports: {}, defaultExport: {} })
 let authenticatedBody: string | undefined
 let lookups = 0
 const site = { id: "df2b98a8-9a27-4eae-b130-0448e5ce11bc", slug: "planetminecraft" }
+const seededSites = [
+  site,
+  { id: "52000000-0000-4000-8000-000000000001", slug: "servers-minecraft" },
+  { id: "52000000-0000-4000-8000-000000000002", slug: "mcsl" },
+  { id: "52000000-0000-4000-8000-000000000003", slug: "topg" }
+]
 const committed = {
   accepted: true,
   voteId: "2677274e-e097-4fc3-8a18-d244637bb705",
@@ -38,15 +44,15 @@ mock.module("@/lib/supabase/service-role", {
       },
       from: (table: string) => {
         assert.equal(table, "vote_sites", "only a site lookup belongs outside the transaction")
-        let matches = false
+        let match: typeof site | undefined
         lookups++
         const query = {
           select: () => query,
           eq: (field: string, value: unknown) => {
-            if (field === "slug") matches = value === site.slug
+            if (field === "slug") match = seededSites.find((row) => row.slug === value)
             return query
           },
-          maybeSingle: async () => ({ data: matches ? site : null, error: null })
+          maybeSingle: async () => ({ data: match ?? null, error: null })
         }
         return query
       }
@@ -94,7 +100,9 @@ function postVote(minecraftUsername = "Player_One") {
 test("an alias resolves to one transaction with an exact username and hashed address", async () => {
   transaction = { data: { ...committed, internal: "hidden" }, error: null }
   calls.length = 0
+  const previousLookups = lookups
   const response = await postVote(".Bedrock_User")
+  assert.equal(lookups - previousLookups, 1, "known providers use one active-site lookup")
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), committed)
   assert.deepEqual(calls, [{
@@ -108,6 +116,19 @@ test("an alias resolves to one transaction with an exact username and hashed add
       p_voted_at: "2026-06-01T00:00:00.000Z"
     }
   }])
+})
+
+test("test and lookalike provider names cannot use a real vote alias", async () => {
+  calls.length = 0
+  for (const site of ["MCSL-Test", "Minerank.org", "TopG.org.fake"]) {
+    const response = await POST(new Request(url, {
+      method: "POST",
+      headers: { "x-realfiction-plugin-signature": "test-signature" },
+      body: JSON.stringify({ site, minecraftUsername: "AliasTester", voteToken: "fixture-only" })
+    }))
+    assert.equal(response.status, 404, site)
+  }
+  assert.equal(calls.length, 0)
 })
 
 test("a committed retry returns duplicate success without another write", async () => {

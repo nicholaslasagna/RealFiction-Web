@@ -167,3 +167,33 @@ test("decorative banner art is hidden from assistive technology", () => {
 test("wide content scrolls in its own container, not the page body", () => {
   assert.match(storefront, /overflow-x-auto/)
 })
+
+test("personal queries are owner-scoped even when staff can read the network", () => {
+  const account = read("app/account/page.tsx")
+  const settings = read("app/account/settings/page.tsx")
+  for (const [source, tables] of [
+    [account, ["minecraft_account_links", "entitlements", "orders", "reward_queue", "vote_streaks", "votes"]],
+    [settings, ["minecraft_account_links"]]
+  ] as const) {
+    for (const table of tables) {
+      const query = source.split(`.from("${table}")`)[1]?.split(/\n\s*(?:supabase|\.order\(|\.limit\(|\.maybeSingle\(|\]\))/)[0]
+      assert.ok(query?.includes('.eq("user_id", userId)'), table)
+    }
+  }
+  assert.match(settings, /await getLinks\(user\.id\)/)
+})
+
+test("account votes separate lifetime, best and the active linked player's UTC month", async () => {
+  const { accountVotes } = await import("./account-votes.ts")
+  const now = new Date("2026-12-15T23:00:00Z")
+  const latest = { month_key: "2026-12", minecraft_uuid: "player", last_vote_at: "2026-12-15T21:00:00Z",
+    monthly_votes: 8, current_streak: 8, longest_streak: 8 }
+  const previous = { ...latest, month_key: "2026-05", last_vote_at: "2026-05-22T00:00:00Z", longest_streak: 11 }
+  assert.deepEqual(accountVotes([latest, previous], 27, "player", now), {
+    current_streak: 8, monthly_votes: 8, longest_streak: 11, total_votes: 27, last_vote_at: latest.last_vote_at
+  })
+  assert.equal(accountVotes([latest], 8, "another", now).monthly_votes, 0)
+  assert.equal(accountVotes([latest], 8, "player", new Date("2026-12-20")).current_streak, 0)
+  assert.equal(accountVotes([latest], 8, "player", new Date("2027-01-01")).monthly_votes, 0)
+  assert.equal(accountVotes([], 0, null, now).last_vote_at, null)
+})

@@ -359,7 +359,7 @@ Supported delivery families:
 - LuckPerms groups: temporary and permanent parent grants.
 - LuckPerms permissions: chat colors, particles, lobby flight, prefixes, suffixes.
 - Cosmetic unlocks: pets, particles, profile frames, lobby effects, badges.
-- Vote rewards: safe vote keys, profile points, streak progress, lobby-safe effects.
+- Vote rewards include in-game currency, streak progress and monthly bonuses.
 - Gift cards: generated store credit rewards, not raw card data.
 
 RealCore must validate `rewardKey`, `rewardType`, and `delivery.safeReward` against an allowlist before executing anything.
@@ -397,7 +397,7 @@ queued for RealCore. Entitlement and reward history is never deleted.
 
 1. Vote sites send public vote traffic to Velocity NuVotifier.
 2. `RealVoteBridge` receives the NuVotifier event on Velocity and forwards it to `/api/vote` with RealCore-style HMAC auth.
-3. Vote log is persisted with idempotency.
+3. The website maps provider names to existing site records before recording the vote. Minerank uses the original `servers-minecraft` slug, TopG uses `topg`, and Minecraft Server List uses `mcsl`. Keep the original provider event ID on retries. A rebrand must retain the existing row, cooldown history and vote IDs.
 4. Vote streaks update atomically via `apply_vote_streak`.
 5. The database pins pending vote rewards and monthly milestones to `lobby-1`, including manual retries. Arcade continues to poll for its own work. If Lobby1 goes offline the rewards wait for its return.
 6. Lobby1 credits the global economy ledger once per reward ID. The standard amount is $250. Monthly bonuses of $500, $1,000, $1,500 and $2,500 apply at votes 5, 15, 30 and 75. The three larger bonuses require an exact claimed queue entry, vote, UUID, amount, currency and receipt key. The ordinary gameplay credit limit stays unchanged. Keep command fallback off.

@@ -16,7 +16,8 @@ import { CheckIcon, ClockIcon, CompassIcon, GearIcon, WarningIcon } from "@/comp
 import { Badge } from "@/components/ui/badge"
 
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { STORE_BANNER_HEIGHT, STORE_BANNER_WIDTH, voteSites } from "@/lib/data"
+import { accountVotes } from "@/lib/account-votes"
+import { STORE_BANNER_HEIGHT, STORE_BANNER_WIDTH, voteRewardAmounts, voteSites } from "@/lib/data"
 import { PurchaseRowCard, type PurchaseRow } from "@/components/account/purchase-history"
 import { createSupabaseServerClient, getAuthenticatedUser } from "@/lib/supabase/server"
 import { callServiceRoleRpc } from "@/lib/supabase/service-role-rest"
@@ -74,22 +75,13 @@ type RewardRow = {
   } | null
 }
 
-type VoteStreakRow = {
-  current_streak: number
-  longest_streak: number
-  monthly_votes: number
-  total_votes: number
-  last_vote_at: string | null
-  minecraft_username: string
-}
-
 type AccountData = {
   links: MinecraftLink[]
   giftCardUpdates: ReturnType<typeof purchaserUpdates>
   entitlements: EntitlementRow[]
   orders: OrderRow[]
   rewards: RewardRow[]
-  voteStreak: VoteStreakRow | null
+  voteStreak: ReturnType<typeof accountVotes> | null
   failed: boolean
 }
 
@@ -164,21 +156,13 @@ function RewardStatusBadge({ status }: { status: string }) {
   )
 }
 
-const voteRewardAmounts: Record<string, number> = {
-  "vote.standard": 250,
-  "vote.milestone.5": 500,
-  "vote.milestone.15": 1000,
-  "vote.milestone.30": 1500,
-  "vote.milestone.75": 2500
-}
-
 const voteSiteNames: Record<string, string> = {
   "minecraftservers-org": "MinecraftServers.org",
   planetminecraft: "PlanetMinecraft",
   "minecraft-mp": "Minecraft-MP",
   topg: "TopG",
   "minecraft-menu": "Minecraft Menu",
-  "servers-minecraft": "Servers-Minecraft",
+  "servers-minecraft": "Minerank",
   "minecraft-buzz": "Minecraft.Buzz",
   curseforge: "CurseForge",
   "mclist-io": "mclist.io",
@@ -245,14 +229,18 @@ async function purchaserGiftCardUpdates(userId: string) {
 async function getAccountData(userId: string): Promise<AccountData> {
   try {
     const supabase = await createSupabaseServerClient()
-    const [linksResult, entitlementsResult, ordersResult, rewardsResult, giftCardUpdates, votesResult] = await Promise.all([
+    // Staff can inspect other accounts in the admin tools. Personal views
+    // always filter by the authenticated user, even for the owner.
+    const [linksResult, entitlementsResult, ordersResult, rewardsResult, giftCardUpdates, votesResult, lifetimeResult] = await Promise.all([
       supabase
         .from("minecraft_account_links")
         .select("id,minecraft_uuid,minecraft_username,platform,status,verified_at,expires_at,created_at")
+        .eq("user_id", userId)
         .order("created_at", { ascending: false }),
       supabase
         .from("entitlements")
         .select("id,entitlement_key,status,expires_at,products(slug,name,category)")
+        .eq("user_id", userId)
         .eq("status", "active")
         .order("created_at", { ascending: false }),
       // Only real purchases — abandoned pre-payment orders (status "pending"/
@@ -262,21 +250,26 @@ async function getAccountData(userId: string): Promise<AccountData> {
       supabase
         .from("orders")
         .select("id,status,total_cents,currency,created_at,paid_at,gifted_to_minecraft_username,store_credit_applied_cents,payment_due_cents,subtotal_cents,discount_cents,order_items(quantity,product_snapshot)")
+        .eq("user_id", userId)
         .in("status", ["paid", "fulfilled", "refunded", "chargeback"])
         .order("created_at", { ascending: false })
         .limit(50),
       supabase
         .from("reward_queue")
         .select("id,source,reward_key,status,created_at,delivered_at,failed_at,payload")
+        .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(50),
       purchaserGiftCardUpdates(userId),
       supabase
         .from("vote_streaks")
-        .select("current_streak,longest_streak,monthly_votes,total_votes,last_vote_at,minecraft_username")
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle()
+        .select("month_key,current_streak,longest_streak,monthly_votes,last_vote_at,minecraft_uuid")
+        .eq("user_id", userId)
+        .order("last_vote_at", { ascending: false, nullsFirst: false }),
+      supabase
+        .from("votes")
+        .select("id", { head: true, count: "exact" })
+        .eq("user_id", userId)
     ])
 
     const failed = Boolean(
@@ -284,16 +277,19 @@ async function getAccountData(userId: string): Promise<AccountData> {
         entitlementsResult.error ||
         ordersResult.error ||
         rewardsResult.error ||
-        votesResult.error
+        votesResult.error ||
+        lifetimeResult.error
     )
 
+    const links = (linksResult.data ?? []) as MinecraftLink[]
+    const linkedUuid = links.find(link => link.status === "verified")?.minecraft_uuid ?? null
     return {
-      links: (linksResult.data ?? []) as MinecraftLink[],
+      links,
       entitlements: (entitlementsResult.data ?? []) as EntitlementRow[],
       orders: (ordersResult.data ?? []) as OrderRow[],
       rewards: (rewardsResult.data ?? []) as RewardRow[],
       giftCardUpdates,
-      voteStreak: (votesResult.data ?? null) as VoteStreakRow | null,
+      voteStreak: accountVotes(votesResult.data ?? [], lifetimeResult.count ?? 0, linkedUuid, new Date()),
       failed
     }
   } catch {
