@@ -41,6 +41,9 @@ function PixelChainIcon({ size = 24, color = "#f2c66d" }: { size?: number; color
   )
 }
 
+// Enable only after the mixed lobby can authenticate Floodgate players.
+const bedrockAvailable = process.env.NEXT_PUBLIC_BEDROCK_LINKING_ENABLED === "true"
+
 type AccountLinkCardProps = {
   linked: boolean
   minecraftUsername?: string | null
@@ -159,8 +162,8 @@ export function AccountLinkCard({
 }: AccountLinkCardProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
-  const [minecraftName, setMinecraftName] = useState(pendingUsername ?? minecraftUsername ?? "")
-  const [platform, setPlatform] = useState<MinecraftEdition>(pendingPlatform === "bedrock" ? "bedrock" : "java")
+  const [minecraftName, setMinecraftName] = useState(pendingPlatform === "bedrock" && !bedrockAvailable ? "" : pendingUsername ?? minecraftUsername ?? "")
+  const [platform, setPlatform] = useState<MinecraftEdition>(bedrockAvailable && pendingPlatform === "bedrock" ? "bedrock" : "java")
   const [code, setCode] = useState<string | null>(null)
   const [command, setCommand] = useState<string | null>(null)
   const [expiresAt, setExpiresAt] = useState<string | null>(null)
@@ -361,32 +364,35 @@ export function AccountLinkCard({
           <h2 className="display-font mt-2 text-3xl font-semibold text-white">Connect your player</h2>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
             Get a short code, then run it in Lobby1 to connect your account.
+            {!bedrockAvailable && " Linking is currently available for Java Edition."}
           </p>
         </div>
       </div>
 
       <form className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto]" onSubmit={startLink}>
-        <fieldset className="sm:col-span-2" disabled={busy}>
-          <legend className="mb-2 text-sm font-semibold text-slate-200">Minecraft edition</legend>
-          <div className="flex gap-5">
-            {(["java", "bedrock"] as const).map((edition) => (
-              <label key={edition} className="flex cursor-pointer items-center gap-2 text-sm text-white">
-                <input
-                  type="radio"
-                  className="h-4 w-4 accent-amber-300"
-                  name="minecraft-edition"
-                  value={edition}
-                  checked={platform === edition}
-                  onChange={() => {
-                    resetCode()
-                    setPlatform(edition)
-                  }}
-                />
-                {edition === "java" ? "Java" : "Bedrock"}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        {bedrockAvailable && (
+          <fieldset className="sm:col-span-2" disabled={busy}>
+            <legend className="mb-2 text-sm font-semibold text-slate-200">Minecraft edition</legend>
+            <div className="flex gap-5">
+              {(["java", "bedrock"] as const).map((edition) => (
+                <label key={edition} className="flex cursor-pointer items-center gap-2 text-sm text-white">
+                  <input
+                    type="radio"
+                    className="h-4 w-4 accent-amber-300"
+                    name="minecraft-edition"
+                    value={edition}
+                    checked={platform === edition}
+                    onChange={() => {
+                      resetCode()
+                      setPlatform(edition)
+                    }}
+                  />
+                  {edition === "java" ? "Java" : "Bedrock"}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
         {platform === "bedrock" ? (
           <p id="bedrock-name-help" className="text-sm text-muted-foreground sm:col-span-2">
             Enter your name exactly as it appears in the server player list.

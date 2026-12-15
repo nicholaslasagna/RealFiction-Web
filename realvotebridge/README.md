@@ -18,7 +18,7 @@ Vote site -> Velocity NuVotifier -> RealVoteBridge -> RealFiction website -> rew
 
 ## Delivery and retries
 
-Deploy the `202612140001_atomic_vote_rewards.sql` migration before the website
+Deploy the `20261215000356_atomic_vote_rewards.sql` migration before the website
 handler, then update the bridge. The website records each vote, advances its
 streak and queues its rewards in one transaction.
 

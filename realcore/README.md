@@ -97,6 +97,11 @@ installation, `linking.platform` selects the single edition for that backend
 (`java` by default, or `bedrock`). A disabled or incompatible Floodgate installation
 pauses new links until detection works again.
 
+After verifying backend detection, build the website with
+`NEXT_PUBLIC_BEDROCK_LINKING_ENABLED=true` to expose the edition selector.
+The default keeps the Java form available while the backend is being upgraded.
+Check both editions on staging before enabling the selector in production.
+
 1. Sign in on the RealFiction website.
 2. On the account page, choose your edition and enter the exact server username.
    Preserve capitalization and any prefix or underscores, such as `.Alex_42`.

@@ -11,7 +11,7 @@ create or replace function public.record_vote_with_rewards(
 )
 returns jsonb
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
@@ -123,3 +123,6 @@ revoke all on function public.record_vote_with_rewards(uuid, text, text, text, t
   from public, anon, authenticated;
 grant execute on function public.record_vote_with_rewards(uuid, text, text, text, text, timestamptz)
   to service_role;
+
+-- Make the new RPC available to the website once the migration commits.
+notify pgrst, 'reload schema';

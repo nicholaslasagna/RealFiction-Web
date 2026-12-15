@@ -19,7 +19,7 @@ The five playtime groups can each contain multiple instances. To check a reporte
 
 ## Check the lobby and Arcade artifacts
 
-Compare the installed game menu with [the bundled menu](../realcore/src/main/resources/config.yml). The default direct transfers target SMP, Factions and Anarchy. Eight minigame buttons share ConnectorPlugin transfers to Arcade's `Lobby_Games`. Verify the destination, loaded world and connector on both ends. The parkour button uses `ajparkour start`. A lobby running only RealParkour needs a registered RealParkour command such as `/rp menu` instead.
+Compare the installed game menu with [the bundled menu](../realcore/src/main/resources/config.yml). The default direct transfers target SMP, Factions and Anarchy. Eight minigame buttons share ConnectorPlugin transfers to Arcade's `Lobby_Games`. Verify the destination, loaded world and connector on both ends. The parkour button uses `ajparkour start`. The updated RealCore checks command ownership and falls back to `realparkour menu` when only RealParkour is available. Older installations may still require an explicit menu change. Check both installed versions before replacing plugins.
 
 The [MurderMystery build](https://github.com/nicholaslasagna/MurderMystery-Folia/blob/master/pom.xml) shades MiniGamesBox into the game jar. The original 2.1.2-Folia build requested MiniGamesBox Classic 1.4.0. A separate library jar or a matching version label cannot prove which timer code is running. On Linux, inspect a copy of the installed artifact, substituting its actual path.
 

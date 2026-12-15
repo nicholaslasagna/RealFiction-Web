@@ -2,7 +2,6 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import Image from "next/image"
 
-
 import { Reveal } from "@/components/reveal"
 import { VoteRow } from "@/components/vote/vote-row"
 import { voteMilestones, voteSites } from "@/lib/data"
@@ -17,88 +16,88 @@ export const metadata: Metadata = {
 // Per-user cooldowns are read per request, so the page can't be statically cached.
 export const dynamic = "force-dynamic"
 
-type VoteSiteRef = { slug?: string | null; cooldown_hours?: number | null } | null
+type VoteStreak = { current_streak: number; monthly_votes: number; last_vote_at: string | null } | null
+type VoteReadiness =
+  | { state: "signed-out" | "unlinked" | "unavailable" }
+  | { state: "linked"; readyBySlug: Record<string, number>; streak: VoteStreak }
 
-/**
- * For the signed-in user, the epoch-ms "next vote allowed" time per site slug,
- * computed from their most recent recorded vote on each site + that site's
- * cooldown. Read server-side with the service role and scoped to the
- * authenticated user's own verified Minecraft username — the client never sees
- * or supplies these timestamps.
- */
-type VoteStreak = { current_streak: number; longest_streak: number; monthly_votes: number } | null
-
-async function getVoteReadiness(): Promise<{
-  signedIn: boolean
-  readyBySlug: Record<string, number>
-  streak: VoteStreak
-}> {
+async function getVoteReadiness(now: Date): Promise<VoteReadiness> {
   try {
-    const user = await getAuthenticatedUser().catch(() => null)
-    if (!user) {
-      return { signedIn: false, readyBySlug: {}, streak: null }
-    }
+    const user = await getAuthenticatedUser()
+    if (!user) return { state: "signed-out" }
 
+    // Service-role reads must match both the owner and the verified player.
+    // Names can change and may contain wildcard characters.
     const supabase = getSupabaseServiceRoleClient()
-    const { data: link } = await supabase
+    const { data: link, error: linkError } = await supabase
       .from("minecraft_account_links")
-      .select("minecraft_username")
+      .select("minecraft_uuid")
       .eq("user_id", user.id)
       .eq("status", "verified")
       .order("verified_at", { ascending: false })
       .limit(1)
       .maybeSingle()
 
-    if (!link?.minecraft_username) {
-      return { signedIn: true, readyBySlug: {}, streak: null }
-    }
+    if (linkError) return { state: "unavailable" }
+    if (!link?.minecraft_uuid) return { state: "unlinked" }
 
-    const { data } = await supabase
-      .from("votes")
-      .select("voted_at, vote_sites(slug, cooldown_hours)")
-      .ilike("minecraft_username", link.minecraft_username)
-      .order("voted_at", { ascending: false })
-      .limit(200)
+    // Cooldowns span month boundaries. Only streaks reset with the UTC month.
+    const [votes, streak] = await Promise.all([
+      supabase
+        .from("votes")
+        .select("voted_at, vote_sites(slug, cooldown_hours)")
+        .eq("user_id", user.id)
+        .eq("minecraft_uuid", link.minecraft_uuid)
+        .order("voted_at", { ascending: false })
+        .limit(200),
+      supabase
+        .from("vote_streaks")
+        .select("current_streak,monthly_votes,last_vote_at")
+        .eq("user_id", user.id)
+        .eq("minecraft_uuid", link.minecraft_uuid)
+        .eq("month_key", now.toISOString().slice(0, 7))
+        .order("last_vote_at", { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle()
+    ])
+
+    if (votes.error || !votes.data || streak.error) return { state: "unavailable" }
 
     const readyBySlug: Record<string, number> = {}
-    for (const row of (data ?? []) as Array<{ voted_at: string; vote_sites: VoteSiteRef }>) {
+    for (const row of votes.data) {
       const site = Array.isArray(row.vote_sites) ? row.vote_sites[0] : row.vote_sites
       const slug = site?.slug
-      if (!slug || slug in readyBySlug) {
-        continue
-      }
-      const cooldownHours = site?.cooldown_hours ?? 24
-      readyBySlug[slug] = new Date(row.voted_at).getTime() + cooldownHours * 3_600_000
+      if (!slug || slug in readyBySlug) continue
+      const readyAt = Date.parse(row.voted_at) + (site.cooldown_hours ?? 24) * 3_600_000
+      if (!Number.isFinite(readyAt)) return { state: "unavailable" }
+      readyBySlug[slug] = readyAt
     }
 
-    // The streak the page already had the data for but never showed. Same
-    // service-role read, scoped to this user's own verified username.
-    const { data: streakRow } = await supabase
-      .from("vote_streaks")
-      .select("current_streak,longest_streak,monthly_votes")
-      .ilike("minecraft_username", link.minecraft_username)
-      .maybeSingle()
-
-    return { signedIn: true, readyBySlug, streak: (streakRow as VoteStreak) ?? null }
+    return { state: "linked", readyBySlug, streak: streak.data }
   } catch {
-    return { signedIn: false, readyBySlug: {}, streak: null }
+    return { state: "unavailable" }
   }
 }
 
 export default async function VotePage() {
-  const { signedIn, readyBySlug, streak } = await getVoteReadiness()
-  const now = Date.now()
+  const now = new Date()
+  const readiness = await getVoteReadiness(now)
+  const tracked = readiness.state === "linked"
+  const streak = tracked ? readiness.streak : null
 
-  // Ready first. This is the whole point of the redesign: the answer to "which
-  // can I vote on right now?" should be the shape of the page, not something a
-  // visitor derives by reading ten cooldown pills.
+  // Without verified history, show the public directory without readiness labels.
   const withState = voteSites.map((site) => {
-    const readyAt = readyBySlug[site.slug] ?? null
-    return { site, readyAt, ready: readyAt === null || readyAt <= now }
+    const readyAt = tracked ? readiness.readyBySlug[site.slug] ?? null : null
+    return { site, readyAt, cooling: readyAt !== null && readyAt > now.getTime() }
   })
-  const ready = withState.filter((entry) => entry.ready)
-  const cooling = withState.filter((entry) => !entry.ready)
+  const available = withState.filter((entry) => !entry.cooling)
+  const cooling = withState.filter((entry) => entry.cooling)
 
+  // apply_vote_streak recalculates on the next vote. An expired run can
+  // still have a positive stored count while this player is inactive.
+  const activeStreak = streak?.last_vote_at && Date.parse(streak.last_vote_at) >= now.getTime() - 48 * 3_600_000
+    ? streak.current_streak
+    : 0
   const monthly = streak?.monthly_votes ?? 0
   const nextMilestone = voteMilestones.find((milestone) => milestone.votes > monthly) ?? null
   const progress = nextMilestone ? Math.min(100, Math.round((monthly / nextMilestone.votes) * 100)) : 100
@@ -126,21 +125,20 @@ export default async function VotePage() {
               </p>
             </div>
 
-            {/* The headline number, where a hero paragraph used to be. */}
-            {signedIn ? (
+            {tracked ? (
               <div className="flex items-end gap-6" data-testid="vote-summary">
                 <div>
                   <div className="font-mono text-4xl font-semibold leading-none text-amber-100 tabular-nums">
-                    {ready.length}
+                    {available.length}
                     <span className="text-xl text-muted-foreground">/{voteSites.length}</span>
                   </div>
                   <div className="mt-1 text-xs uppercase tracking-wide text-muted-foreground">Ready now</div>
                 </div>
                 <div>
                   <div className="font-mono text-4xl font-semibold leading-none text-white tabular-nums">
-                    {streak?.current_streak ?? 0}
+                    {activeStreak}
                   </div>
-                  <div className="mt-1 text-xs uppercase tracking-wide text-muted-foreground">Day streak</div>
+                  <div className="mt-1 text-xs uppercase tracking-wide text-muted-foreground">Vote streak</div>
                 </div>
               </div>
             ) : null}
@@ -152,25 +150,41 @@ export default async function VotePage() {
         <div className="grid gap-8 lg:grid-cols-[1fr_280px] lg:gap-10">
           {/* ---- The board ------------------------------------------------ */}
           <Reveal>
-            {ready.length > 0 ? (
+            {readiness.state === "unavailable" ? (
+              <p role="status" className="mb-5 text-sm leading-6 text-amber-100">
+                We couldn’t load your voting status. Reload the page to check your cooldowns and progress.
+              </p>
+            ) : !tracked ? (
+              <p className="mb-5 text-sm leading-6 text-muted-foreground">
+                <Link href="/account" className="text-amber-100 underline underline-offset-4">
+                  {readiness.state === "unlinked"
+                    ? "Link your Minecraft account"
+                    : "Sign in and link your Minecraft account"}
+                </Link>{" "}
+                before voting so your rewards reach the right player.
+              </p>
+            ) : null}
+
+            {available.length > 0 ? (
               <>
                 <h2 className="flex items-baseline gap-2 text-xs font-bold uppercase tracking-[0.14em] text-amber-100">
-                  {signedIn ? "Ready to vote" : "Vote sites"}
-                  <span className="font-mono text-muted-foreground">{ready.length}</span>
-                  {!signedIn ? (
-                    <span className="font-normal normal-case tracking-normal text-muted-foreground">
-                      · every 24h
-                    </span>
-                  ) : null}
+                  {tracked ? (
+                    <>
+                      Ready to vote
+                      <span className="font-mono text-muted-foreground">{available.length}</span>
+                    </>
+                  ) : (
+                    "Vote sites"
+                  )}
                 </h2>
                 <div className="mt-2.5 divide-y divide-white/[0.06] border-y border-white/[0.06]">
-                  {ready.map(({ site, readyAt }) => (
+                  {available.map(({ site, readyAt }) => (
                     <VoteRow
                       key={site.slug}
                       name={site.name}
                       reward={site.reward}
                       href={site.href}
-                      signedIn={signedIn}
+                      signedIn={tracked}
                       readyAt={readyAt}
                     />
                   ))}
@@ -191,21 +205,12 @@ export default async function VotePage() {
                       name={site.name}
                       reward={site.reward}
                       href={site.href}
-                      signedIn={signedIn}
+                      signedIn={tracked}
                       readyAt={readyAt}
                     />
                   ))}
                 </div>
               </>
-            ) : null}
-
-            {!signedIn ? (
-              <p className="mt-5 text-sm leading-6 text-muted-foreground">
-                <Link href="/account" className="text-amber-100 underline underline-offset-4">
-                  Sign in and link your Minecraft account
-                </Link>{" "}
-                to track cooldowns and build a streak.
-              </p>
             ) : null}
           </Reveal>
 
@@ -213,10 +218,10 @@ export default async function VotePage() {
           <Reveal delay={0.1}>
             <aside className="lg:sticky lg:top-28">
               <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Monthly progress
+                {tracked ? "Monthly progress" : "Monthly rewards"}
               </h2>
 
-              {nextMilestone ? (
+              {tracked && nextMilestone ? (
                 <div className="mt-3">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-mono text-2xl font-semibold text-white tabular-nums">{monthly}</span>
@@ -237,7 +242,7 @@ export default async function VotePage() {
                     <div className="h-full bg-amber-200/80" style={{ width: `${progress}%` }} />
                   </div>
                   <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    Next up: <span className="text-white">{nextMilestone.reward}</span>
+                    Your next reward is <span className="text-white">{nextMilestone.reward}</span>.
                   </p>
                 </div>
               ) : null}
@@ -271,7 +276,8 @@ export default async function VotePage() {
               </ol>
 
               <p className="mt-4 text-xs leading-5 text-muted-foreground">
-                Rewards are cosmetic and progression-safe. Voting never affects combat or the economy.
+                Each vote counts toward your streak, even on the same day. Vote again within 48 hours to
+                keep it going. Streaks and milestones reset each month at midnight UTC.
               </p>
             </aside>
           </Reveal>

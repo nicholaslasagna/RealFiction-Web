@@ -1,7 +1,7 @@
 -- Disposable database only. Inject failures at the normal and milestone writes.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(24);
 
 select ok(not has_function_privilege('anon',
   'public.record_vote_with_rewards(uuid,text,text,text,text,timestamptz)', 'execute'), 'no anonymous votes');
@@ -95,6 +95,16 @@ select is((select minecraft_uuid from public.reward_queue where minecraft_userna
   'a0000000-0000-4000-8000-000000000003', 'preserve linked prefix, UUID and capitalization');
 select throws_ok($$select pg_temp.record_test_vote('wrong-player', '.Player_ne')$$,
   'RF001', 'Vote target needs a verified Bedrock link', 'underscores match literally');
+
+-- Exercise the actual website role, including its access to underlying tables.
+set local role service_role;
+do $$ begin
+  perform public.record_vote_with_rewards('a0000000-0000-4000-8000-000000000001',
+    'Rf_Service', 'test-service', 'atomic-test:service', null, '2026-06-01 00:30:00+02');
+end $$;
+reset role;
+select is((select count(*) from public.reward_queue where minecraft_username = 'Rf_Service'),
+  1::bigint, 'website role can commit a vote and queue its reward');
 
 select * from finish();
 rollback;
