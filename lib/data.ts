@@ -381,7 +381,7 @@ export const voteSites = [
   {
     slug: "mcsl",
     name: "MCSL",
-    href: "https://minecraft-server-list.com/server/501080/vote/",
+    href: "https://minecraft-server-list.com/server/501080/#vote",
     cooldownHours: 24
   }
 ].map((site) => ({ ...site, reward: `$${voteRewardAmounts["vote.standard"]} in-game` }))
