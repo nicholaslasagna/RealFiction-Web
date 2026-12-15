@@ -71,7 +71,9 @@ test("account perk banners resolve to the same files as the store", () => {
   assert.match(account, /\/images\/store\/\$\{perk\.slugs\[0\]\}\.png/)
 
   const primarySlugs = [...account.matchAll(/slugs:\s*\[\s*"([^"]+)"/g)].map((match) => match[1])
-  assert.ok(primarySlugs.length > 0, "no perk slugs found")
+  assert.deepEqual(primarySlugs.sort(), [...EXPECTED_BANNER_FILES].sort())
+  const families = [...account.matchAll(/slugs:\s*\[([^\]]+)\]/g)].flatMap((m) => m[1].match(/"[^"]+"/g) ?? [])
+  assert.equal(new Set(families).size, families.length, "one purchase cannot light up multiple unrelated perks")
   for (const slug of primarySlugs) {
     assert.ok(
       existsSync(path.join(repoRoot, "public", "images", "store", `${slug}.png`)),

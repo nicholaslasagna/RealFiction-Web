@@ -641,10 +641,17 @@ export async function countRecentCheckoutAttempts(userId: string, windowSeconds:
   return Math.max(0, Math.trunc(count))
 }
 
-export async function getOrderStatus(orderId: string): Promise<string | null> {
+export async function getOrderStatus(orderId: string, userId: string, sessionId: string | null) {
   const supabase = getSupabaseServiceRoleClient()
-  const { data } = await supabase.from("orders").select("status").eq("id", orderId).maybeSingle()
-  return (data?.status as string | undefined) ?? null
+  const { data, error } = await supabase.from("orders")
+    .select("status,provider_session_id")
+    .eq("id", orderId)
+    .eq("user_id", userId)
+    .maybeSingle()
+  if (error || !data || (sessionId && data.provider_session_id !== sessionId)) {
+    throw new CheckoutGuardUnavailableError("checkout_order_binding")
+  }
+  return data.status as string
 }
 
 // -- Refund / dispute support ------------------------------------------------

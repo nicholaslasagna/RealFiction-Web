@@ -626,3 +626,11 @@ test("a database access or identity conflict stops checkout before reserving cre
     createError = ""
   }
 })
+
+test("a concurrent ordinary attempt without its order yet cannot become a second creator", async () => {
+  reset()
+  claimResult = { ...claimResult, status: "resumed" }
+  const response = await POST(checkoutRequest(VALID_BODY))
+  assert.equal(response.status, 409)
+  assert.equal(calls.createPendingOrder + calls.stripeFetch + calls.reserveStoreCredit, 0)
+})

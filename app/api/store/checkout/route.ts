@@ -94,7 +94,7 @@ export async function POST(request: Request) {
     resolved_delivery_target_source: "linked_account"
   }
 
-  // Provider gate before any work: PayPal is sandbox-only and must be refused
+  // Disabled providers must be refused
   // server-side even though the storefront no longer offers it.
   const providerRejection = rejectDisabledProvider(parsed.data.provider)
   if (providerRejection) {
@@ -217,26 +217,6 @@ export async function POST(request: Request) {
       return safeJsonError(binding.message, binding.status)
     }
 
-    // Another live attempt already owns this (account, cart) — a second tab, or
-    // a reload that lost its client-side id. Reuse ITS session when still valid;
-    // never mint a second payable one.
-    if (attempt.status === "active_elsewhere") {
-      if (
-        isAttemptActive(attempt, now) &&
-        isSessionReusable({ id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now)
-      ) {
-        console.info("checkout_reused_active_session", { ...baseLog, order_id: attempt.existingOrderId })
-        return Response.json({ checkoutUrl: attempt.sessionUrl, orderId: attempt.existingOrderId, reused: true })
-      }
-      return Response.json(
-        {
-          error: "A checkout for this cart is already in progress. Finish or cancel it, then try again.",
-          code: "checkout_already_in_progress"
-        },
-        { status: 409 }
-      )
-    }
-
     // Expired or closed: terminal and immutable. The client must mint a new
     // checkoutAttemptId — we must NOT call Stripe again with this order, whose
     // idempotency key may since have been pruned.
@@ -248,29 +228,11 @@ export async function POST(request: Request) {
       )
     }
 
-    // Resume: reuse the stored session while it is still valid.
-    if (
-      attempt.status === "resumed" &&
-      isSessionReusable({ id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now)
-    ) {
-      console.info("checkout_resumed_session", { ...baseLog, order_id: attempt.existingOrderId })
-      return Response.json({ checkoutUrl: attempt.sessionUrl, orderId: attempt.existingOrderId, reused: true })
-    }
-
-    // The attempt is live but its session is expired/absent. If a session was
-    // already issued and has expired, the attempt is spent: close it rather than
-    // create a second session against the same order.
-    if (attempt.sessionId && !isSessionReusable(
-      { id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now
-    )) {
-      await closeCheckoutAttempt(attempt.claimId, "session_expired")
-      return Response.json(
-        { error: "This checkout expired. Please start a new one.", code: "checkout_attempt_expired" },
-        { status: 409 }
-      )
-    }
-
-    const existingStatus = attempt.existingOrderId ? await getOrderStatus(attempt.existingOrderId) : null
+    // A stored redirect only belongs to the original buyer and pending
+    // order. A failed lookup must not close a potentially payable session.
+    const existingStatus = attempt.existingOrderId
+      ? await getOrderStatus(attempt.existingOrderId, user.id, attempt.sessionId)
+      : null
 
     if (attempt.existingOrderId && existingStatus !== "pending") {
       await closeCheckoutAttempt(attempt.claimId, `order_${existingStatus ?? "unknown"}`)
@@ -291,9 +253,14 @@ export async function POST(request: Request) {
       )
     }
 
+    if (attempt.existingOrderId && (attempt.status === "resumed" || attempt.status === "active_elsewhere") &&
+      isSessionReusable({ id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }, now)) {
+      return Response.json({ checkoutUrl: attempt.sessionUrl, orderId: attempt.existingOrderId, reused: true })
+    }
+
     // A concurrent creator may already have reserved credit. A recomputed
     // balance is not the amount due on its order. Only resume a saved session.
-    if (attempt.existingOrderId) {
+    if (attempt.existingOrderId || attempt.status !== "new" || attempt.sessionId) {
       return Response.json(
         { error: "Checkout is already starting. Please try again shortly.", code: "checkout_already_in_progress" },
         { status: 409 }
@@ -340,9 +307,7 @@ export async function POST(request: Request) {
     }
 
     // Partial coverage: reserve the applied credit before charging the rest, so
-    // it can't be double-spent while payment is pending. A reused (still
-    // pending) order already holds its reservation — reserving again would
-    // double-debit the ledger.
+    // it can't be double-spent while payment is pending.
     if (creditCents > 0) {
       step = "reserve_credit"
       const reserved = await reserveStoreCredit(orderId, user.id, creditCents)
@@ -373,7 +338,11 @@ export async function POST(request: Request) {
         ? await createStripeCheckout(order, lines)
         : await createPayPalCheckout(order, lines)
 
-    if (!result.checkoutUrl) {
+    if (!result.checkoutUrl || !result.providerSessionId ||
+      (parsed.data.provider === "stripe" && !isSessionReusable({
+        id: result.providerSessionId, url: result.checkoutUrl,
+        expiresAt: "sessionExpiresAt" in result && typeof result.sessionExpiresAt === "string" ? result.sessionExpiresAt : null
+      }, Date.now()))) {
       if (creditCents > 0) {
         await releaseStoreCredit(orderId)
       }
@@ -403,15 +372,7 @@ export async function POST(request: Request) {
 
       if (!attached) {
         console.warn("checkout_session_attach_conflict", { ...creditLog, order_id: orderId })
-        const current = await claimCheckoutAttempt(
-          user.id,
-          parsed.data.checkoutAttemptId,
-          cartFingerprint,
-          CHECKOUT_ATTEMPT_TTL_SECONDS
-        )
-        if (current.sessionUrl) {
-          return Response.json({ checkoutUrl: current.sessionUrl, orderId, reused: true })
-        }
+        // The next request will recheck the saved session against its order.
         return safeJsonError("We could not start payment yet. Please try again.", 409)
       }
     }

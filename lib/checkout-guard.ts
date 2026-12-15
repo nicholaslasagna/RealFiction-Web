@@ -251,6 +251,13 @@ export function isSessionReusable(
   if (!session.id || !session.url || !session.expiresAt) {
     return false
   }
+  if (!session.id.startsWith("cs_")) return false
+  try {
+    const url = new URL(session.url)
+    if (url.origin !== "https://checkout.stripe.com" || url.username || url.password) return false
+  } catch {
+    return false
+  }
   const expiry = Date.parse(session.expiresAt)
   return Number.isFinite(expiry) && expiry > nowMs
 }

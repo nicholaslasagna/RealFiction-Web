@@ -7,7 +7,6 @@ import { formatCurrency } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
 import {
   canRequestCashRedemption,
   cashRedemptionBadge,
@@ -21,7 +20,7 @@ import {
  *
  * This shows the player's USD **store credit** — real-money website credit
  * that the player can use at the /store checkout. Funded by redeeming gift
- * cards (see /api/account/giftcard/redeem) and refunds; spent by store
+ * cards through the private email claim link and refunds. Spent by store
  * checkout when "pay with balance" is selected.
  *
  * It is NOT the in-game economy balance (SMP coins / Factions money). Those
@@ -47,12 +46,6 @@ type LoadState =
   | { status: "ready"; data: StoreCreditPayload; error?: never; transient?: never }
   | { status: "empty"; data?: never; error?: never; transient?: never }
   | { status: "error"; data?: never; error: string; transient?: never }
-
-type RedeemState =
-  | { status: "idle" }
-  | { status: "submitting" }
-  | { status: "success"; message: string }
-  | { status: "error"; message: string }
 
 /**
  * USD formatter. Renders "$1,234.56" with thousands separators.
@@ -428,10 +421,6 @@ export function CashRedemptionPanel({
 
 export function AccountEconomyCard() {
   const [state, setState] = useState<LoadState>({ status: "loading" })
-  const [showRedeem, setShowRedeem] = useState(false)
-  const [code, setCode] = useState("")
-  const [redeem, setRedeem] = useState<RedeemState>({ status: "idle" })
-  const codeInputRef = useRef<HTMLInputElement>(null)
 
   const loadBalance = useCallback(async () => {
     // REVALIDATE IN PLACE. Dropping to `loading` unmounted the hold notice, the
@@ -498,51 +487,6 @@ export function AccountEconomyCard() {
   useEffect(() => {
     void loadBalance()
   }, [loadBalance])
-
-  useEffect(() => {
-    if (showRedeem) {
-      const id = window.setTimeout(() => codeInputRef.current?.focus(), 40)
-      return () => window.clearTimeout(id)
-    }
-  }, [showRedeem])
-
-  async function submitRedeem(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const trimmed = code.trim()
-    if (!trimmed) return
-
-    setRedeem({ status: "submitting" })
-    try {
-      const response = await fetch("/api/account/giftcard/redeem", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: trimmed })
-      })
-      const body = (await response.json().catch(() => null)) as
-        | { error?: string; message?: string }
-        | null
-
-      if (response.ok) {
-        setRedeem({
-          status: "success",
-          message: body?.message ?? "Gift card redeemed — store credit updated."
-        })
-        setCode("")
-        void loadBalance()
-        return
-      }
-
-      setRedeem({
-        status: "error",
-        message: body?.error ?? "Could not redeem that code. Try again in a moment."
-      })
-    } catch {
-      setRedeem({
-        status: "error",
-        message: "Could not reach the server. Try again in a moment."
-      })
-    }
-  }
 
   return (
     <Card className="minecraft-card border-amber-200/18">
@@ -620,84 +564,13 @@ export function AccountEconomyCard() {
           </div>
         ) : null}
 
-        {/* Gift card redemption — visible in every state so a player can
-            top up at any time. */}
-        {state.status !== "loading" && state.status !== "error" ? (
-          <div className="rounded-lg border border-amber-200/16 bg-black/16 p-4">
-            {showRedeem ? (
-              <form onSubmit={submitRedeem} className="space-y-3">
-                <label className="grid gap-2 text-sm font-semibold text-white">
-                  Gift card code
-                  <Input
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="e.g. RF-XXXX-XXXX-XXXX"
-                    value={code}
-                    onChange={(event) => setCode(event.target.value)}
-                    ref={codeInputRef}
-                    maxLength={40}
-                    disabled={redeem.status === "submitting"}
-                  />
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="submit"
-                    disabled={redeem.status === "submitting" || code.trim().length < 6}
-                  >
-                    {redeem.status === "submitting" ? "Redeeming…" : "Redeem"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setShowRedeem(false)
-                      setRedeem({ status: "idle" })
-                      setCode("")
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-                {redeem.status === "success" ? (
-                  <p
-                    role="status"
-                    className="rounded-md border border-emerald-300/25 bg-emerald-300/10 p-3 text-sm text-emerald-100"
-                  >
-                    {redeem.message}
-                  </p>
-                ) : null}
-                {redeem.status === "error" ? (
-                  <p
-                    role="status"
-                    className="rounded-md border border-amber-300/25 bg-amber-300/10 p-3 text-sm text-amber-100"
-                  >
-                    {redeem.message}
-                  </p>
-                ) : null}
-              </form>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <p className="font-semibold text-white">Have a gift card?</p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Redeem a code to add real-money credit to your account.
-                  </p>
-                </div>
-                <Button
-                  className="w-full"
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setShowRedeem(true)
-                    setRedeem({ status: "idle" })
-                  }}
-                >
-                  Redeem Gift Card
-                </Button>
-              </div>
-            )}
-          </div>
-        ) : null}
+        <div className="rounded-lg border border-amber-200/16 bg-black/16 p-4">
+          <p className="font-semibold text-white">Received a gift card?</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Sign in with the email address that received the gift. Open the private link in
+            that email and confirm the claim. Keep the link private.
+          </p>
+        </div>
       </CardContent>
     </Card>
   )

@@ -71,7 +71,7 @@ test("the store and the account page now agree on the same rows", () => {
 
 test("3. an expired entitlement does NOT increment Perks owned", () => {
   const perks = [
-    { key: "vip", slugs: ["realvip", "real-supporter"] },
+    { key: "vip", slugs: ["realvip", "realvip-monthly"] },
     { key: "supporter", slugs: ["real-supporter"] },
     { key: "cosmetic", slugs: ["cosmetic-atelier"] },
     { key: "pets", slugs: ["realpets"] },

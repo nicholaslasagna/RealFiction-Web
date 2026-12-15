@@ -197,6 +197,28 @@ test.describe("gift-card purchase form", () => {
     await expect(page.getByRole("button", { name: /buy .* gift card/i })).toBeEnabled()
   })
 
+  test("a lost response retries the same gift once and an edited recipient starts a new attempt", async ({ page }) => {
+    const ids: string[] = []
+    await page.route("**/api/store/gift-cards/checkout", async (route) => {
+      ids.push(route.request().postDataJSON().checkoutAttemptId)
+      await route.abort("failed")
+    })
+    await page.goto("/store")
+    const recipient = page.getByLabel(/recipient email/i)
+    const buy = page.getByRole("button", { name: /buy .* gift card/i })
+    for (const address of ["one@example.test", "one@example.test", "two@example.test"]) {
+      await recipient.fill(address)
+      await buy.click()
+      await expect(page.getByText(/could not reach checkout/i)).toBeVisible()
+      await expect(buy).toBeEnabled()
+    }
+    expect(ids).toHaveLength(3)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+    expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).not.toContain("@example.test")
+  })
+
   test("a network failure does not claim success", async ({ page }) => {
     await page.route("**/api/store/gift-cards/checkout", (route) => route.abort("failed"))
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -31,6 +31,9 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
   const [recipientEmail, setRecipientEmail] = useState("")
   const [senderName, setSenderName] = useState("")
   const [message, setMessage] = useState("")
+  // Keep the same identity if the response is lost. Never persist addresses
+  // or the personal note in browser storage.
+  const attempt = useRef<{ details: string; id: string } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -57,6 +60,10 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
     setError(null)
 
     try {
+      const details = JSON.stringify([slug, sendToSelf, sendToSelf ? null : recipientEmail.trim(), senderName, message])
+      if (attempt.current?.details !== details) {
+        attempt.current = { details, id: crypto.randomUUID() }
+      }
       const response = await fetch("/api/store/gift-cards/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -67,13 +74,14 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
           message: message.trim(),
           sendToSelf,
           // One identity per checkout intent, reused across retries of it.
-          checkoutAttemptId: crypto.randomUUID()
+          checkoutAttemptId: attempt.current.id
         })
       })
 
-      const data = (await response.json()) as { checkoutUrl?: string; error?: string }
+      const data = (await response.json()) as { checkoutUrl?: string; error?: string; code?: string }
 
       if (!response.ok || !data.checkoutUrl) {
+        if (data.code === "checkout_attempt_expired" || data.code === "attempt_cart_mismatch") attempt.current = null
         setError(data.error ?? "We could not start that checkout. Nothing has been charged.")
         return
       }
@@ -88,6 +96,11 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
 
   return (
     <form onSubmit={submit} className="space-y-6">
+      {!buyerEmail ? (
+        <p className="text-sm text-muted-foreground">
+          <a className="font-semibold text-amber-200 underline" href="/account">Sign in</a> with a verified email to buy a gift card.
+        </p>
+      ) : null}
       <fieldset>
         <legend className="text-sm font-semibold text-white" id={ids.amount}>
           Choose an amount
@@ -141,7 +154,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
           className="h-4 w-4"
         />
         <label htmlFor="gift-send-to-self" className="text-sm text-muted-foreground">
-          Send it to me{buyerEmail ? ` (${buyerEmail})` : ""} so I can pass it on later
+          Send it to me{buyerEmail ? ` (${buyerEmail})` : ""} for my own account
         </label>
       </div>
 
@@ -160,7 +173,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
             className="mt-2 w-full rounded-md border border-white/12 bg-black/30 px-3 py-2 text-sm text-white"
           />
           <p id={ids.recipientError} className="mt-1 text-xs text-muted-foreground">
-            We send the gift card here right away. They do not need an account yet.
+            The recipient can create an account later. They must verify this exact email address to claim the card.
           </p>
         </div>
       ) : null}
@@ -204,7 +217,7 @@ export function GiftCardPurchaseForm({ buyerEmail }: { buyerEmail: string | null
       <div className="rounded-lg border border-amber-200/16 bg-black/24 p-4">
         <p className="text-lg font-semibold text-amber-100">{money(selected.faceValueCents)}</p>
         <ul className="mt-2 space-y-1 text-xs leading-5 text-muted-foreground">
-          <li>Delivered by email immediately after payment.</li>
+          <li>Sent by email after payment. Please allow a few minutes for delivery.</li>
           <li>Never expires. No inactivity, maintenance, or service fees.</li>
           <li>Cannot be used to buy another gift card.</li>
           <li>Not redeemable for cash except where required by law.</li>

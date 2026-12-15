@@ -46,7 +46,13 @@ const state = {
   stripeBodies: [] as string[],
   stripeOk: true,
   productActive: true,
-  productPriceCents: 2500
+  productPriceCents: 2500,
+  claim: {} as Record<string, unknown>,
+  fingerprints: [] as string[],
+  order: {} as Record<string, unknown>,
+  attachOk: true,
+  readError: false,
+  race: false
 }
 
 mock.module("server-only", { namedExports: {}, defaultExport: {} })
@@ -67,7 +73,11 @@ mock.module("@/lib/supabase/service-role", {
           ? { data: [{ decision: "allow", rule: null }], error: null }
           : { data: null, error: null },
       from: () => ({
-        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { metadata: {} } }) }) }),
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({
+          data: { metadata: {}, status: "pending", user_id: "user-1", provider: "stripe", provider_session_id: "cs_gift_1",
+            payment_due_cents: 2500, currency: "USD", ...state.order },
+          error: state.readError ? { message: "read failed" } : null
+        }) }) }),
         update: (values: Record<string, unknown>) => ({
           eq: async () => {
             state.metadata = (values.metadata as Record<string, unknown>) ?? {}
@@ -109,16 +119,20 @@ mock.module("@/lib/store-server", {
         }
       ]
     },
-    claimCheckoutAttempt: async () => ({
-      claimId: "claim-1",
-      existingOrderId: null,
-      storedFingerprint: null,
-      status: "new",
-      attemptExpiresAt: null,
-      sessionId: null,
-      sessionUrl: null,
-      sessionExpiresAt: null
-    }),
+    claimCheckoutAttempt: async (_userId: string, _attemptId: string, fingerprint: string) => {
+      state.fingerprints.push(fingerprint)
+      return {
+        claimId: "claim-1",
+        existingOrderId: null,
+        storedFingerprint: fingerprint,
+        status: state.race && state.fingerprints.length > 1 ? "resumed" : "new",
+        attemptExpiresAt: new Date(Date.now() + 3900000).toISOString(),
+        sessionId: null,
+        sessionUrl: null,
+        sessionExpiresAt: null,
+        ...state.claim
+      }
+    },
     createPendingOrder: async () => {
       state.orders.push(ORDER_ID)
       return ORDER_ID
@@ -126,7 +140,7 @@ mock.module("@/lib/store-server", {
     attachCheckoutAttemptOrder: async () => {},
     attachCheckoutSession: async (input: { sessionId: string }) => {
       state.attachedSessions.push(input.sessionId)
-      return true
+      return state.attachOk
     },
     // Reconciliation selects only orders carrying a session id, so the route
     // persists it on the order as well as the attempt.
@@ -152,7 +166,7 @@ globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     }
     return {
       ok: true,
-      json: async () => ({ id: "cs_gift_1", url: "https://checkout.stripe.com/x", expires_at: 1 })
+      json: async () => ({ id: "cs_gift_1", url: "https://checkout.stripe.com/x", expires_at: Math.floor(Date.now() / 1000) + 3600 })
     }
   }
   throw new Error("unexpected network call")
@@ -173,6 +187,12 @@ function reset(overrides: Partial<typeof state> = {}) {
   state.stripeOk = true
   state.productActive = true
   state.productPriceCents = 2500
+  state.claim = {}
+  state.fingerprints = []
+  state.order = {}
+  state.attachOk = true
+  state.readError = false
+  state.race = false
   Object.assign(state, overrides)
   Object.assign(process.env, ENV)
 }
@@ -443,4 +463,105 @@ test("no claim secret or credential material is created by checkout", async () =
   for (const pattern of [/verifier/i, /ciphertext/i, /claim_secret/i]) {
     assert.doesNotMatch(everything, pattern)
   }
+})
+
+function liveClaim(status = "resumed") {
+  return {
+    status,
+    existingOrderId: ORDER_ID,
+    sessionId: "cs_gift_1",
+    sessionUrl: "https://checkout.stripe.com/x",
+    sessionExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  }
+}
+
+function assertNoSideEffects() {
+  assert.deepEqual(state.orders, [])
+  assert.deepEqual(state.stripeBodies, [])
+  assert.deepEqual(state.closedAttempts, [])
+  assert.deepEqual(state.cancelled, [])
+}
+
+test("concurrent requests awaiting order attachment have only one creator", async () => {
+  reset({ race: true })
+  const responses = await Promise.all([post(VALID), post(VALID)])
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
+  assert.equal((await responses.find((r) => r.status === 409)!.json()).code, "checkout_already_in_progress")
+  assert.deepEqual(state.orders, [ORDER_ID])
+  assert.equal(state.stripeBodies.length, 1)
+  assert.deepEqual(state.closedAttempts, [])
+})
+
+test("same-attempt and second-tab retries reuse only a verified active session", async () => {
+  for (const status of ["resumed", "active_elsewhere"]) {
+    reset({ claim: liveClaim(status) })
+    const response = await post(VALID)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { orderId: ORDER_ID, checkoutUrl: liveClaim().sessionUrl, reused: true })
+    assertNoSideEffects()
+  }
+})
+
+test("stale, incomplete, mismatched or closed attempts cannot publish or mint a session", async () => {
+  const old = new Date(0).toISOString()
+  for (const [claim, code] of [
+    [{ status: "resumed" }, "checkout_already_in_progress"],
+    [{ status: "active_elsewhere", existingOrderId: ORDER_ID }, "checkout_already_in_progress"],
+    [{ ...liveClaim(), sessionId: "cs_other" }, "checkout_already_in_progress"],
+    [{ ...liveClaim(), sessionUrl: "https://checkout.stripe.com.example/link" }, "checkout_already_in_progress"],
+    [{ ...liveClaim(), sessionExpiresAt: null }, "checkout_already_in_progress"],
+    [{ ...liveClaim(), sessionExpiresAt: old }, "checkout_attempt_expired"],
+    [{ ...liveClaim(), attemptExpiresAt: old }, "checkout_attempt_expired"],
+    [{ ...liveClaim(), status: "closed" }, "checkout_attempt_expired"],
+    [{ status: "new", attemptExpiresAt: null }, "checkout_attempt_expired"]
+  ] as const) {
+    reset({ claim })
+    const response = await post(VALID)
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).code, code)
+    assertNoSideEffects()
+  }
+})
+
+test("a retry cannot change the sender, recipient or message under a live attempt", async () => {
+  reset({ claim: liveClaim() })
+  await post(VALID)
+  const [storedFingerprint] = state.fingerprints
+  assert.match(storedFingerprint, /^giftcard:[a-f0-9]{64}$/)
+  for (const change of [{ senderName: "Alex" }, { message: "Changed" }, { recipientEmail: "someone@e.test" }]) {
+    reset({ claim: { ...liveClaim(), storedFingerprint } })
+    const response = await post({ ...VALID, ...change })
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).code, "attempt_cart_mismatch")
+    assertNoSideEffects()
+  }
+})
+
+test("a missing payment binding or failed order read cannot close a different creator's attempt", async () => {
+  for (const change of [
+    { readError: true }, { order: { user_id: "another" } }, { order: { status: "fulfilled" } },
+    { order: { payment_due_cents: 1 } }, { order: { status: "cancelled" } }
+  ]) {
+    reset({ claim: liveClaim("active_elsewhere"), ...change })
+    const response = await post(VALID)
+    assert.ok([409, 503].includes(response.status))
+    assertNoSideEffects()
+  }
+})
+
+test("an ambiguous session attachment never cancels a potentially payable order", async () => {
+  reset({ attachOk: false })
+  const response = await post(VALID)
+  assert.equal(response.status, 503)
+  assert.deepEqual(state.orderSessions, [{ orderId: ORDER_ID, sessionId: "cs_gift_1" }])
+  assert.deepEqual(state.closedAttempts, [])
+  assert.deepEqual(state.cancelled, [])
+})
+
+test("a closed paid checkout tells the browser to check orders instead of starting over", async () => {
+  reset({ claim: liveClaim("closed"), order: { status: "fulfilled" } })
+  const response = await post(VALID)
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).code, "checkout_completed")
+  assertNoSideEffects()
 })

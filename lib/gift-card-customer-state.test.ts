@@ -5,11 +5,12 @@
 // what the wording is FORBIDDEN to contain.
 import assert from "node:assert/strict"
 import { register } from "node:module"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
 register("./test-alias-hook.mjs", import.meta.url)
 
-const { purchaserBadge, recipientBadge, recipientCreditState } = await import("./gift-card/customer-state.ts")
+const { purchaserBadge, purchaserUpdates, recipientBadge, recipientCreditState } = await import("./gift-card/customer-state.ts")
 
 const PURCHASER = ["refund_processing", "refunded", "refund_review", "disputed"] as const
 const RECIPIENT = ["frozen", "restored"] as const
@@ -80,4 +81,33 @@ test("American English", () => {
   for (const badge of [...PURCHASER.map(purchaserBadge), ...RECIPIENT.map(recipientBadge)]) {
     assert.doesNotMatch(flatten(badge!), /colour|authorise|cancelled|recognise|apologise|whilst/i)
   }
+})
+
+test("purchaser updates aggregate only known labels without identifiers, amounts or recipient activity", () => {
+  const rows = [
+    { state: "refund_review", gift_card_id: "private", code: "secret", recipient_email: "private@example.test" },
+    { state: "refund_review", balance_cents: 1234 },
+    { state: "disputed" },
+    { state: "provider_refund_pending" },
+    { state: "__proto__" },
+    { state: null }
+  ]
+  assert.deepEqual(purchaserUpdates(rows), [
+    { badge: purchaserBadge("refund_review"), count: 2 },
+    { badge: purchaserBadge("disputed"), count: 1 }
+  ])
+  assert.deepEqual(purchaserUpdates([]), [])
+})
+
+test("the account view uses the signed-in purchaser and keeps purchase history without a raw gift-card lookup", () => {
+  const account = readFileSync(new URL("../app/account/page.tsx", import.meta.url), "utf8")
+  const updates = readFileSync(new URL("../components/account/gift-card-updates.tsx", import.meta.url), "utf8")
+  const credit = readFileSync(new URL("../components/account-economy-card.tsx", import.meta.url), "utf8")
+  assert.match(account, /SignedInAccount userId=\{user\.id\}/)
+  assert.match(account, /"purchaser_gift_card_states",\s*\{ p_user_id: userId \}/)
+  assert.match(account, /AllPurchases orders=\{data\.orders\}/)
+  assert.doesNotMatch(account, /\.from\(["']gift_cards["']\)|GiftCardCodes|redeemed_at/)
+  assert.doesNotMatch(updates, /balance_cents|gift_card_id|recipient_email|navigator\.clipboard|use client/)
+  assert.doesNotMatch(credit, /giftcard\/redeem|Gift card code/)
+  assert.match(credit, /private link/)
 })

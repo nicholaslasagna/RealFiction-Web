@@ -99,6 +99,16 @@ export function purchaserBadge(state: string | null | undefined): StateBadge | n
   return lookup(PURCHASER_BADGES, state)
 }
 
+/** Only approved words and totals reach the purchaser view. */
+export function purchaserUpdates(rows: readonly { state: string | null }[]) {
+  const counts = new Map<StateBadge, number>()
+  for (const row of rows) {
+    const badge = typeof row?.state === "string" ? purchaserBadge(row.state) : null
+    if (badge) counts.set(badge, (counts.get(badge) ?? 0) + 1)
+  }
+  return Array.from(counts, ([badge, count]) => ({ badge, count }))
+}
+
 export function recipientBadge(state: string | null | undefined): StateBadge | null {
   return lookup(RECIPIENT_BADGES, state)
 }

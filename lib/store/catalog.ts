@@ -325,12 +325,12 @@ export const STORE_SECTIONS: Array<{ id: StoreCategory; title: string; blurb: st
   {
     id: "supporter",
     title: "Supporter access",
-    blurb: "Cosmetic supporter standing for a fixed period. One-time payment, no auto-renewal."
+    blurb: "New rank sales are temporarily paused."
   },
-  { id: "cosmetics", title: "Cosmetics", blurb: "Curated cosmetic collections for your chosen period." },
-  { id: "pets", title: "Pets", blurb: "Cosmetic companions for hubs, lobbies, and social spaces." },
-  { id: "particles", title: "Particles", blurb: "Trails, celebrations, and lobby visual effects." },
-  { id: "identity", title: "Identity", blurb: "Approved username, chat, and nameplate color styles." },
+  { id: "cosmetics", title: "Cosmetics", blurb: "Atelier companions for the lobby." },
+  { id: "pets", title: "Pets", blurb: "Companions for the lobby." },
+  { id: "particles", title: "Particles", blurb: "Emerald Aura and Cloud Trail for the lobby." },
+  { id: "identity", title: "Identity", blurb: "Username colors for the lobby player list." },
   { id: "lobby", title: "Lobby", blurb: "Lobby-only perks. Never survival, Factions, PvP, or BedWars." },
   { id: "gift-cards", title: "Gift cards", blurb: "Coming soon." }
 ]
@@ -349,10 +349,10 @@ export const FAIR_PLAY = {
     "Automatic renewals, subscriptions you have to remember to cancel, or hidden charges"
   ],
   sell: [
-    "Cosmetic supporter standing: profile style, chat flair, lobby perks",
+    "Cosmetic Atelier companions in the lobby",
     "Cosmetic pets, particles, and approved username colors",
-    "Lobby Flight — in lobbies, hubs, and event spaces only",
-    "A fixed period of access: 1, 3, 6, or 12 months, paid once",
-    "More time whenever you want it, added on top of what you already have"
+    "Lobby Flight in the lobby only",
+    "A single payment for 30, 90, 180 or 365 days of access",
+    "A new term once your current access expires"
   ]
 } as const

@@ -5,7 +5,7 @@
 // DELIBERATELY NOT PART OF ORDINARY CHECKOUT
 // ==========================================
 // `/api/store/checkout` resolves a cart of Minecraft products, may apply store
-// credit, may be a gift to a Minecraft username, and lets Stripe offer whatever
+// credit, delivers to a verified Minecraft account, and lets Stripe offer whatever
 // payment methods the account has enabled. Every one of those is wrong for
 // stored value:
 //
@@ -17,14 +17,11 @@
 // inside a flow whose default is the opposite. So this is its own entry point,
 // and `rejectUnsellableProducts` keeps gift-card slugs out of the ordinary one.
 //
-// ORDER OF OPERATIONS
-// ===================
-// Every rejection below happens BEFORE the pending order exists. Past that
-// point the route owns cleanup: if Stripe fails, the order is cancelled and the
-// attempt closed, so a failed purchase leaves nothing behind for reconciliation
-// to puzzle over.
+// Only the creator can release its claim before a link exists. After Stripe
+// returns a session, uncertain writes leave the pending order intact.
 
 import { getAuthenticatedUser } from "@/lib/supabase/server"
+import { CHECKOUT_ATTEMPT_TTL_SECONDS, isAttemptActive, isSessionReusable } from "@/lib/checkout-guard"
 import { safeJsonError } from "@/lib/security"
 import { checkSameOrigin } from "@/lib/auth/same-origin"
 import {
@@ -58,6 +55,20 @@ export const dynamic = "force-dynamic"
 
 function siteUrl() {
   return process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://realfiction.live"
+}
+
+function conflict(code: string, error: string) {
+  return Response.json({ code, error }, { status: 409 })
+}
+
+function validStripeLink(value: string | null) {
+  if (!value) return false
+  try {
+    const url = new URL(value)
+    return url.origin === "https://checkout.stripe.com" && !url.username && !url.password
+  } catch {
+    return false
+  }
 }
 
 export async function POST(request: Request) {
@@ -162,6 +173,7 @@ export async function POST(request: Request) {
 
   let attemptClaimId: string | null = null
   let orderId: string | null = null
+  let sessionCreated = false
 
   try {
     // ---- The authoritative product row. -----------------------------------
@@ -193,32 +205,62 @@ export async function POST(request: Request) {
     }
 
     // ---- Bounded attempt, so a double-click cannot become two orders. ------
-    const fingerprint = [
-      user.id,
-      "giftcard",
-      intent.slug,
-      intent.recipientEmail,
-      intent.sendToSelf ? "self" : "other"
-    ].join("|")
+    // Include all normalized delivery details without copying private email
+    // addresses or messages to the attempt table. JSON keeps fields unambiguous.
+    const bytes = new TextEncoder().encode(JSON.stringify([
+      user.id, user.email, intent.slug, intent.faceValueCents, intent.recipientEmail,
+      intent.sendToSelf, intent.senderName, intent.message
+    ]))
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+    const fingerprint = "giftcard:" + Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")
 
-    const attempt = await claimCheckoutAttempt(user.id, intent.checkoutAttemptId, fingerprint, 1800)
+    // Keep the lock slightly longer than the one-hour Stripe session so a
+    // second tab cannot create a new checkout while the first is still payable.
+    const attempt = await claimCheckoutAttempt(
+      user.id, intent.checkoutAttemptId, fingerprint, CHECKOUT_ATTEMPT_TTL_SECONDS + 300
+    )
+    const expired = () => conflict("checkout_attempt_expired", "This checkout has ended. Check your orders before starting again.")
+    if (attempt.storedFingerprint !== fingerprint) {
+      return conflict("attempt_cart_mismatch", "Your gift card details changed. Please start again.")
+    }
+    if (!attempt.existingOrderId && !isAttemptActive(attempt, Date.now())) return expired()
+
+    // Only the transaction that inserted the claim can start an order. A
+    // resumed row with no order yet is a concurrent creator, not a free slot.
+    if (attempt.status !== "new") {
+      const pending = () => conflict("checkout_already_in_progress", "Checkout is already starting. Please try again shortly.")
+      if (!["resumed", "active_elsewhere", "closed"].includes(attempt.status)) return pending()
+      if (!attempt.existingOrderId) return pending()
+
+      const { getSupabaseServiceRoleClient } = await import("@/lib/supabase/service-role")
+      const { data: order, error } = await getSupabaseServiceRoleClient()
+        .from("orders")
+        .select("status,user_id,provider,provider_session_id,payment_due_cents,currency")
+        .eq("id", attempt.existingOrderId)
+        .maybeSingle()
+      if (error || !order || order.user_id !== user.id || order.provider !== "stripe" ||
+          order.payment_due_cents !== intent.faceValueCents || order.currency !== "USD") {
+        throw new CheckoutGuardUnavailableError("gift_card_order_binding")
+      }
+      if (order.status === "paid" || order.status === "fulfilled") {
+        return conflict("checkout_completed", "This gift card was already purchased. Check your orders.")
+      }
+      if (order.status !== "pending" || !isAttemptActive(attempt, Date.now())) return expired()
+      const session = { id: attempt.sessionId, url: attempt.sessionUrl, expiresAt: attempt.sessionExpiresAt }
+      if (session.expiresAt && Date.parse(session.expiresAt) <= Date.now()) {
+        return expired()
+      }
+      if (!isSessionReusable(session, Date.now()) || !validStripeLink(session.url) ||
+          session.id !== order.provider_session_id) return pending()
+
+      return Response.json({ checkoutUrl: session.url, orderId: attempt.existingOrderId, reused: true })
+    }
+    if (attempt.existingOrderId || attempt.sessionId || attempt.sessionUrl || attempt.sessionExpiresAt) {
+      throw new CheckoutGuardUnavailableError("gift_card_claim_state")
+    }
     attemptClaimId = attempt.claimId
 
-    if (attempt.storedFingerprint && attempt.storedFingerprint !== fingerprint) {
-      return safeJsonError("Your gift card details changed. Please start again.", 409)
-    }
-
-    // A live session for this same attempt: replay it rather than creating a
-    // second payable link.
-    if (attempt.sessionUrl && attempt.existingOrderId) {
-      return Response.json({
-        checkoutUrl: attempt.sessionUrl,
-        orderId: attempt.existingOrderId,
-        reused: true
-      })
-    }
-
-    // ---- Pending order. Past here, failures must clean up. -----------------
+    // ---- The new claim owns order creation. --------------------------------
     orderId = await createPendingOrder(
       { items: [{ productId: intent.slug, quantity: 1 }] } as never,
       lines,
@@ -258,41 +300,39 @@ export async function POST(request: Request) {
       siteUrl()
     )
 
-    if (!session.providerSessionId || !session.checkoutUrl) {
-      throw new Error("Stripe returned no session.")
+    sessionCreated = true
+    if (!session.providerSessionId || !validStripeLink(session.checkoutUrl) ||
+        !isSessionReusable({ id: session.providerSessionId, url: session.checkoutUrl, expiresAt: session.sessionExpiresAt }, Date.now())) {
+      throw new CheckoutGuardUnavailableError("gift_card_session_invalid")
     }
 
+    // Bind the order for reconciliation before publishing a link to retries.
+    // Once Stripe has issued a session, an ambiguous write must never cancel
+    // an order another request could already be paying.
+    await attachProviderSession(orderId, session.providerSessionId)
     const attached = await attachCheckoutSession({
       claimId: attempt.claimId,
       sessionId: session.providerSessionId,
       sessionUrl: session.checkoutUrl,
       sessionExpiresAt: session.sessionExpiresAt
     })
-
-    if (!attached) {
-      // A different session is already bound to this attempt. The one we just
-      // created would remain payable and untracked, so refuse rather than
-      // displace it.
-      throw new Error("A different checkout session is already attached.")
-    }
-
-    // Persist the session on the ORDER as well, exactly as ordinary checkout
-    // does. Reconciliation selects only orders carrying a session id — without
-    // this a gift-card payment whose webhook was lost could never be recovered,
-    // because nothing would know which session to ask Stripe about.
-    await attachProviderSession(orderId, session.providerSessionId)
+    if (!attached) throw new CheckoutGuardUnavailableError("gift_card_session_conflict")
 
     console.info("gift_card_checkout_created", { order_id: orderId, slug: intent.slug })
 
     return Response.json({ checkoutUrl: session.checkoutUrl, orderId })
   } catch (error) {
-    // Nothing partially created survives: no session persisted means no card,
-    // no credential, no email, and no value anybody paid for but cannot reach.
-    if (orderId) {
+    // Never close another caller’s claim, or one with a possibly published link.
+    if (!sessionCreated && orderId) {
       await cancelOrder(orderId).catch(() => undefined)
     }
-    if (attemptClaimId) {
+    if (!sessionCreated && attemptClaimId) {
       await closeCheckoutAttempt(attemptClaimId, "gift_card_checkout_failed").catch(() => undefined)
+    }
+
+    if (sessionCreated) {
+      console.error("gift_card_checkout_attachment_unconfirmed")
+      return safeJsonError("We could not confirm checkout. Check your orders and retry shortly.", 503)
     }
 
     if (error instanceof CheckoutGuardUnavailableError) {
@@ -320,11 +360,13 @@ async function persistGiftDetails(
   const { getSupabaseServiceRoleClient } = await import("@/lib/supabase/service-role")
   const supabase = getSupabaseServiceRoleClient()
 
-  const { data: existing } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from("orders")
     .select("metadata")
     .eq("id", orderId)
     .maybeSingle()
+
+  if (readError) throw new Error("Could not read the order.")
 
   const metadata = {
     ...((existing?.metadata as Record<string, unknown>) ?? {}),

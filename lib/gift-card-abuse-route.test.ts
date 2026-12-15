@@ -83,9 +83,9 @@ mock.module("@/lib/store-server", {
         lineTotalCents: 2500
       }
     ],
-    claimCheckoutAttempt: async () => ({
-      claimId: "claim-1", existingOrderId: null, storedFingerprint: null, status: "new",
-      attemptExpiresAt: null, sessionId: null, sessionUrl: null, sessionExpiresAt: null
+    claimCheckoutAttempt: async (_userId: string, _attemptId: string, fingerprint: string) => ({
+      claimId: "claim-1", existingOrderId: null, storedFingerprint: fingerprint, status: "new",
+      attemptExpiresAt: new Date(Date.now() + 3900000).toISOString(), sessionId: null, sessionUrl: null, sessionExpiresAt: null
     }),
     createPendingOrder: async () => "11111111-2222-4333-8444-555555555555",
     attachCheckoutAttemptOrder: async () => {},
@@ -99,7 +99,7 @@ mock.module("@/lib/store-server", {
 globalThis.fetch = (async (url: unknown) => {
   if (isStripeRequest(url)) {
     stripe.calls++
-    return { ok: true, json: async () => ({ id: "cs_1", url: "https://checkout.stripe.com/x", expires_at: 1 }) } as never
+    return { ok: true, json: async () => ({ id: "cs_1", url: "https://checkout.stripe.com/x", expires_at: Math.floor(Date.now() / 1000) + 3600 }) } as never
   }
   throw new Error("unexpected network call")
 }) as never as typeof fetch
