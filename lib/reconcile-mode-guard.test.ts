@@ -97,7 +97,7 @@ function harness(sessionId: string, liveMode: boolean) {
   const env = {
     SUPABASE_URL: "https://example.supabase.co",
     SUPABASE_SERVICE_ROLE_KEY: "service-role-not-real",
-    STRIPE_SECRET_KEY: "sk_live_not_a_real_key",
+    STRIPE_SECRET_KEY: liveMode ? "sk_live_fixture" : "sk_test_fixture",
     STRIPE_ENVIRONMENT: liveMode ? "live" : "test"
   }
 

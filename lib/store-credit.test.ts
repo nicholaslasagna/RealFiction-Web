@@ -38,3 +38,17 @@ test("integer cents only", () => {
   assert.equal(Number.isInteger(r.dueCents), true)
   assert.equal(r.creditCents + r.dueCents, 799)
 })
+
+test("a partial USD payment never leaves a Stripe charge below 50 cents", () => {
+  for (const available of [449, 450, 475, 498]) {
+    assert.deepEqual(computeCreditApplication(499, available, true), { creditCents: 449, dueCents: 50 })
+  }
+  assert.deepEqual(computeCreditApplication(499, 448, true), { creditCents: 448, dueCents: 51 })
+  assert.deepEqual(computeCreditApplication(499, 499, true), { creditCents: 499, dueCents: 0 })
+})
+
+test("a small subtotal never creates negative credit and can still be fully covered", () => {
+  assert.deepEqual(computeCreditApplication(49, 48, true), { creditCents: 0, dueCents: 49 })
+  assert.deepEqual(computeCreditApplication(50, 49, true), { creditCents: 0, dueCents: 50 })
+  assert.deepEqual(computeCreditApplication(49, 49, true), { creditCents: 49, dueCents: 0 })
+})

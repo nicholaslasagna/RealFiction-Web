@@ -44,11 +44,7 @@ export async function getOwnedProductIds(userId: string | null): Promise<string[
 /**
  * The access this account currently holds, for the storefront.
  *
- * Only expiry dates: the store needs to say "Active until September 18, 2026"
- * and "adding 3 months would extend through December 18, 2026", and both come
- * from `entitlements.expires_at`. Nothing is inferred from a product's duration,
- * because a customer who stacked two purchases has more time than any single
- * duration implies.
+ * Group legacy grants by product. New sales cannot overlap an active term.
  */
 export type StorefrontAccess = { entitlements: EntitlementView[] }
 

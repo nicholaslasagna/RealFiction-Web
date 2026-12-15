@@ -5,9 +5,10 @@ created, and the store ships as Option A today.
 
 ## Option A — keep manual renewal (what is built now)
 
-One-off 1 / 3 / 6 / 12-month purchases. Stripe charges once. The entitlement
-stacks: `new_expiration = max(current_expiration, now) + purchased_duration`.
-RealCore grants on fulfilment and revokes when the entitlement actually expires.
+One-time purchases run for 30, 90, 180 or 365 days. Stripe charges once.
+Overlapping terms for the same product family are blocked. Buy again after
+expiry. Rank sales remain paused pending verification of in-game grants.
+See [current launch requirements](PAYMENTS_GO_LIVE.md).
 
 **What it costs you:** revenue depends on people coming back. Expect meaningful
 lapse — a player who forgets is simply gone until they notice, and the network
@@ -31,11 +32,9 @@ products are $1.99–$6.99/month; the support cost of a failed renewal on a $1.9
 item exceeds the item. Recurring on cheap SKUs is where subscription businesses
 lose money and goodwill simultaneously.
 
-**Keep one-off durations.** Removing them would be a mistake: gift purchases
-cannot be subscriptions, minors buying with a parent's card should not be
-enrolled in recurring charges, and the 12-month one-off is genuinely the best
-deal you offer. Recurring should be an *additional* choice, never a replacement,
-and never preselected.
+**Keep one-time terms available.** Any future recurring option should require
+an explicit choice and remain unselected by default. Direct username gifts
+remain unsupported.
 
 **Pricing.** Recurring monthly should not undercut the 12-month one-off, or the
 one-off becomes pointless. A defensible shape is monthly recurring at the 1-month

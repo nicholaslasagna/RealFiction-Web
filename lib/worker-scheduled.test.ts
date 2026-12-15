@@ -119,7 +119,7 @@ const wrangler = readFileSync(path.join(repoRoot, "wrangler.toml"), "utf8")
 test("the deployed entry delegates to the function these tests executed", () => {
   assert.match(workerSource, /runScheduledJobs\(controller, env, ctx/)
   assert.match(workerSource, /import openNextWorker from "\.\.\/\.open-next\/worker\.js"/)
-  assert.match(workerSource, /fetch:\s*openNextWorker\.fetch/)
+  assert.match(workerSource, /fetch:\s*withCustomerRedirect\(openNextWorker\.fetch\)/)
 })
 
 test("there is still exactly ONE cron trigger", () => {

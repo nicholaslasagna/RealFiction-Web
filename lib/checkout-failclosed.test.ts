@@ -28,6 +28,7 @@ let upgradeQuote: Record<string, unknown> | null = {
 let upgradeCreditClaimable = true
 
 const calls = {
+  claimAttempt: 0,
   reserveUpgradeCredit: 0,
   releaseUpgradeCredit: 0,
   createPendingOrder: 0,
@@ -39,6 +40,8 @@ const calls = {
 }
 
 let claimShouldThrow = true
+let drift: Record<string, unknown> = {}
+let createError = ""
 let freeLines = false
 let creditBalanceCents = 0
 let creditCompletionOk = true
@@ -70,6 +73,7 @@ mock.module("@/lib/store-server", {
   namedExports: {
     CheckoutGuardUnavailableError: FakeGuardError,
     claimCheckoutAttempt: async () => {
+      calls.claimAttempt++
       if (claimShouldThrow) {
         throw new FakeGuardError("claim_checkout_attempt")
       }
@@ -96,6 +100,7 @@ mock.module("@/lib/store-server", {
     },
     createPendingOrder: async () => {
       calls.createPendingOrder++
+      if (createError) throw new Error(createError)
       return "order-should-not-exist"
     },
     reserveStoreCredit: async () => {
@@ -123,15 +128,16 @@ mock.module("@/lib/store-server", {
           : {
               id: `p-${item.productId}`,
               slug: item.productId,
-              category: "supporter",
+              category: "identity",
               name: item.productId,
               description: "d",
               price_cents: 499,
               currency: "USD",
               fulfillment_type: "subscription",
-              duration_days: 30,
-              metadata: {},
-              active: true
+              duration_days: 90,
+              metadata: { safe_reward: true, duration_months: 3, luckperms_permission: "realfiction.username.colors" },
+              active: true,
+              ...drift
             },
         quantity: item.quantity,
         lineTotalCents: (freeLines ? 0 : 499) * item.quantity
@@ -141,7 +147,7 @@ mock.module("@/lib/store-server", {
       username: "Tester",
       uuid: "00000000-0000-4000-8000-0000000000aa"
     }),
-    getOrderStatus: async () => null,
+    getOrderStatus: async () => "pending",
     attachProviderSession: async () => {},
     cancelOrder: async () => {},
     completeStoreCreditOnlyOrder: async () => {
@@ -183,9 +189,10 @@ globalThis.fetch = (async (input: unknown) => {
 }) as typeof fetch
 
 process.env.PAYPAL_ENVIRONMENT = "sandbox"
-// isStripeConfigured() only checks presence, so this deliberately does NOT use a
-// `sk_test_`/`sk_live_` shape — nothing here should ever trip a secret scanner.
-process.env.STRIPE_SECRET_KEY = "not-a-key-tests-never-reach-stripe"
+process.env.NEXT_PUBLIC_SITE_URL = "http://localhost:3000"
+process.env.STRIPE_ENVIRONMENT = "live"
+process.env.STRIPE_SECRET_KEY = "sk_live_fixture"
+process.env.STRIPE_WEBHOOK_SECRET = "whsec_fixture"
 
 const { POST } = await import("../app/api/store/checkout/route.ts")
 
@@ -202,8 +209,31 @@ const VALID_BODY = {
   checkoutAttemptId: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
   isGift: false,
   applyStoreCredit: false,
-  items: [{ productId: "realvip-3m", quantity: 1 }]
+  items: [{ productId: "username-colors-3m", quantity: 1 }]
 }
+
+test("incomplete Stripe configuration stops a mixed payment before claiming an attempt or reserving credit", async () => {
+  creditBalanceCents = 150
+  const before = { ...calls }
+  try {
+    for (const change of [
+      { STRIPE_SECRET_KEY: "sk_test_fixture" },
+      { STRIPE_WEBHOOK_SECRET: "" },
+      { STRIPE_SECRET_KEY: "rk_test_fixture", STRIPE_ENVIRONMENT: "test", STRIPE_WEBHOOK_SECRET: "whsec_fixture" }
+    ]) {
+      process.env.STRIPE_SECRET_KEY = "sk_live_fixture"
+      Object.assign(process.env, change)
+      const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit: true }))
+      assert.equal(response.status, 503)
+      assert.deepEqual(calls, before)
+    }
+  } finally {
+    process.env.STRIPE_SECRET_KEY = "sk_live_fixture"
+    process.env.STRIPE_WEBHOOK_SECRET = "whsec_fixture"
+    process.env.STRIPE_ENVIRONMENT = "live"
+    creditBalanceCents = 0
+  }
+})
 
 test("guard failure fails CLOSED: 503, no order, no Stripe call, no credit reserved", async () => {
   claimShouldThrow = true
@@ -547,3 +577,52 @@ test("a zero-value cart is rejected even when the buyer has credit", async () =>
   assert.equal(calls.stripeFetch, 0)
 })
 
+
+test("paused ranks, duplicate terms and stale delivery metadata cannot reserve money", async () => {
+  reset()
+  const before = { ...calls }
+  try {
+    for (const items of [
+      [{ productId: "realvip-3m", quantity: 1 }],
+      [{ productId: "real-supporter-1m", quantity: 1 }],
+      [...VALID_BODY.items, ...VALID_BODY.items],
+      [{ productId: "username-colors-3m", quantity: 2 }]
+    ]) {
+      assert.ok([400, 409].includes((await POST(checkoutRequest({ ...VALID_BODY, items }))).status))
+    }
+    for (drift of [
+      { price_cents: 500 }, { currency: "EUR" }, { duration_days: 91 },
+      { metadata: { safe_reward: true, duration_months: 3, luckperms_permission: "realfiction.pets.pack" } },
+      { metadata: { safe_reward: true, duration_months: 3, luckperms_permission: "realfiction.username.colors", luckperms_group: "other" } }
+    ]) {
+      assert.equal((await POST(checkoutRequest(VALID_BODY))).status, 409)
+    }
+    assert.deepEqual(calls, before)
+  } finally {
+    drift = {}
+  }
+})
+
+test("an in-flight order cannot start a second payment using its already reserved credit", async () => {
+  reset()
+  claimResult = { ...claimResult, status: "resumed", existingOrderId: "order-1" }
+  const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit: true }))
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).code, "checkout_already_in_progress")
+  assert.equal(calls.createPendingOrder + calls.stripeFetch + calls.reserveStoreCredit, 0)
+})
+
+test("a database access or identity conflict stops checkout before reserving credit", async () => {
+  reset()
+  creditBalanceCents = 150
+  try {
+    for (createError of ["store_access_overlap", "store_delivery_identity"]) {
+      const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit: true }))
+      assert.equal(response.status, 409)
+      assert.doesNotMatch((await response.json()).error, /store_/)
+    }
+    assert.equal(calls.stripeFetch + calls.reserveStoreCredit, 0)
+  } finally {
+    createError = ""
+  }
+})

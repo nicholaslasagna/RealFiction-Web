@@ -1,26 +1,9 @@
 // The RealFiction store catalog: seven products, each sold as a fixed period of
 // access, in 1 / 3 / 6 / 12-month durations.
 //
-// WHAT "ONE-OFF" MEANS HERE
-// ========================
-// Stripe charges once. Nothing renews automatically. RealFiction grants the
-// selected entitlement for the purchased number of months, RealCore delivers it,
-// and a later purchase EXTENDS the existing access rather than replacing it.
-//
-// One-off is not permanent. It is a single payment for a bounded period, and the
-// storefront must say so on every card: "One-time payment. Does not
-// automatically renew."
-//
-// WHAT THIS FILE IS NOT
-// =====================
-// Not a pricing authority and not an entitlement authority. `public.products` in
-// Supabase holds the prices the server actually charges and the durations it
-// actually grants; this is the presentation layer plus the server's sellable
-// allowlist. A contract test asserts the two agree exactly, so a copy edit here
-// can never change what a customer is charged.
-//
-// Prices, descriptions, and durations below mirror the existing approved Stripe
-// catalog. Do not invent products, prices, durations, perks, or bundles.
+// The database supplies the actual price and reward. New checkout also
+// requires a matching published price, term and deliverable permission.
+// Keep historical SKUs recognizable even while a product is paused.
 
 export type DurationMonths = 1 | 3 | 6 | 12
 
@@ -50,7 +33,7 @@ export type CatalogProduct = {
   id: string
   name: string
   category: StoreCategory
-  /** The approved store description. Not marketing copy to be rewritten freely. */
+  /** Customer-facing description of the delivered features. */
   description: string
   /**
    * The entitlement RealCore delivers. Website entitlement rows are keyed
@@ -78,13 +61,27 @@ export const BILLING_DISCLOSURE = [
   "Does not automatically renew"
 ] as const
 
+// Deliberately separate recognition of a historical SKU from permission to
+// start a new sale. Add ranks only after verifying their actual group grants.
+const deliveryPermissions = new Map([
+  ["cosmetic_atelier", "realfiction.cosmetics.atelier"],
+  ["realpets", "realfiction.pets.pack"],
+  ["particle_vault", "realfiction.particles.vault"],
+  ["username_colors", "realfiction.username.colors"],
+  ["lobby_flight", "realfiction.lobby.flight"]
+])
+
+export function deliveryPermission(productId: string): string | undefined {
+  return deliveryPermissions.get(productId)
+}
+
 export const CATALOG: CatalogProduct[] = [
   {
     id: "realvip",
     name: "RealVIP",
     category: "supporter",
     description:
-      "Cosmetic supporter access for the RealFiction Minecraft network, including supporter profile style, chat flair, and lobby cosmetic perks. No gameplay or competitive advantages.",
+      "RealVIP is temporarily unavailable. Existing access is unchanged.",
     stripeEntitlement: "rank.realvip",
     prices: [
       { slug: "realvip-1m", months: 1, priceCents: 499, stripeLookupKey: "realvip_1m" },
@@ -94,7 +91,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/realvip.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: true,
     sortOrder: 10
   },
@@ -107,7 +104,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "RealSupporter",
     category: "supporter",
     description:
-      "Top cosmetic supporter access for the RealFiction Minecraft network, including supporter profile styling, Discord supporter synchronization, cosmetic-only perks, and eligible monthly cosmetic drops. No gameplay or competitive advantages.",
+      "RealSupporter is temporarily unavailable. Existing access is unchanged.",
     stripeEntitlement: "rank.realsupporter",
     prices: [
       { slug: "real-supporter-1m", months: 1, priceCents: 999, stripeLookupKey: "realsupporter_1m" },
@@ -117,7 +114,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/real-supporter.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: true,
     sortOrder: 20
   },
@@ -126,7 +123,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "Cosmetic Atelier",
     category: "cosmetics",
     description:
-      "Time-limited access to a curated RealFiction cosmetic collection containing profile effects, lobby entrances, particles, and seasonal badges. Digital delivery only. No gameplay or competitive advantages.",
+      "Choose the Atelier Orb, Starlight Wisp or Moon Moth as your lobby companion. Open /cosmetics in the lobby and select Pets.",
     stripeEntitlement: "cosmetic.atelier",
     prices: [
       { slug: "cosmetic-atelier-1m", months: 1, priceCents: 699, stripeLookupKey: "cosmetic_atelier_1m" },
@@ -136,7 +133,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/cosmetic-atelier.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: true,
     sortOrder: 30
   },
@@ -145,7 +142,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "RealPets Pack",
     category: "pets",
     description:
-      "Time-limited access to a rotating collection of cosmetic pets for RealFiction hubs, lobbies, and social spaces. Includes nameable pet profiles and seasonal skins. Pets provide no combat, gameplay, or competitive advantages.",
+      "Pick from nine companions to follow you in the lobby. Open /cosmetics and select Pets to switch companions.",
     stripeEntitlement: "cosmetic.pets",
     prices: [
       { slug: "realpets-1m", months: 1, priceCents: 299, stripeLookupKey: "realpets_1m" },
@@ -155,7 +152,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/realpets.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: true,
     sortOrder: 40
   },
@@ -164,7 +161,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "Particle Vault",
     category: "particles",
     description:
-      "Time-limited access to cinematic trails, celebration effects, and cosmetic lobby visual effects across the RealFiction Minecraft network. Includes toggleable presets and profile showcase support. No gameplay or competitive advantages.",
+      "Equip Emerald Aura or Cloud Trail in the lobby using /cosmetics.",
     stripeEntitlement: "cosmetic.particles",
     prices: [
       { slug: "particle-vault-1m", months: 1, priceCents: 349, stripeLookupKey: "particle_vault_1m" },
@@ -174,7 +171,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/particle-vault.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: true,
     sortOrder: 50
   },
@@ -183,7 +180,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "Username Colors",
     category: "identity",
     description:
-      "Time-limited access to approved cosmetic username, chat, and nameplate color styles across the RealFiction Minecraft network. Works with eligible prefixes and profile styling. Does not permit staff impersonation or provide gameplay advantages.",
+      "Show your name in green, gold or aqua on the lobby player list. Choose your color in /cosmetics.",
     stripeEntitlement: "cosmetic.username_colors",
     prices: [
       { slug: "username-colors-1m", months: 1, priceCents: 199, stripeLookupKey: "username_colors_1m" },
@@ -193,7 +190,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/username-colors.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: true,
     sortOrder: 60
   },
@@ -205,7 +202,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "Lobby Flight",
     category: "lobby",
     description:
-      "Time-limited access to flight in approved RealFiction lobbies, hubs, spawn showcases, and event spaces. Lobby Flight does not apply to survival, Factions, PvP, BedWars, or other competitive gameplay.",
+      "Fly around the RealFiction lobby. Lobby Flight does not apply to survival, Factions, PvP, BedWars or other game modes.",
     stripeEntitlement: "capability.lobby_flight",
     prices: [
       { slug: "lobby-flight-1m", months: 1, priceCents: 249, stripeLookupKey: "lobby_flight_1m" },
@@ -215,7 +212,7 @@ export const CATALOG: CatalogProduct[] = [
     ],
     banner: "/images/store/lobby-flight.png",
     availability: "available",
-    giftable: true,
+    giftable: false,
     cosmeticOnly: false,
     sortOrder: 70
   },
@@ -229,7 +226,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "Gift Cards",
     category: "gift-cards",
     description:
-      "Send RealFiction store credit to another player. Not available yet: secure one-time claim codes, partial balances, and refunds are still being built.",
+      "Send store credit by email. Gift cards have a separate checkout and cannot be purchased with store credit.",
     stripeEntitlement: "store.credit",
     prices: [],
     banner: null,

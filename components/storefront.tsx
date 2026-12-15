@@ -3,18 +3,15 @@
 import { GIFT_CARD_DENOMINATIONS } from "@/lib/gift-card/checkout-policy"
 import Image from "next/image"
 import Link from "next/link"
-import { Minus, Plus, ShoppingCart, Trash2 } from "lucide-react"
+import { ShoppingCart, Trash2 } from "lucide-react"
 
-import { CheckIcon } from "@/components/minecraft-icons"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { GiftCardPurchaseForm } from "@/components/gift-card/purchase-form"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
 import {
-  giftCards,
   productCategories,
   STORE_BANNER_HEIGHT,
   STORE_BANNER_WIDTH,
@@ -22,53 +19,14 @@ import {
   type ProductCategory
 } from "@/lib/data"
 import { DURATION_LABEL, findPrice } from "@/lib/store/catalog"
-import { checkoutErrorMessage, type EntitlementView } from "@/lib/store/access-view"
+import { computeCreditApplication, STRIPE_USD_MINIMUM_CENTS } from "@/lib/store-credit"
+import { TERM_DAYS, type EntitlementView } from "@/lib/store/access-view"
 import { ProductCard } from "@/components/store/product-card"
 import { cn, formatCurrency } from "@/lib/utils"
 
 
-type CartItem = { slug: string; quantity: number }
-
 /** sessionStorage key for the in-progress checkout attempt (UX only). */
 const CHECKOUT_ATTEMPT_STORAGE_KEY = "rf.checkoutAttempt"
-
-const accentThemes: Record<string, { surface: string; icon: string }> = {
-  cyan: { surface: "border-cyan-300/16 bg-cyan-300/[0.055]", icon: "text-cyan-200" },
-  amber: { surface: "border-amber-300/18 bg-amber-300/[0.06]", icon: "text-amber-200" },
-  emerald: { surface: "border-emerald-300/16 bg-emerald-300/[0.055]", icon: "text-emerald-200" },
-  violet: { surface: "border-violet-300/16 bg-violet-300/[0.052]", icon: "text-violet-200" },
-  rose: { surface: "border-rose-300/16 bg-rose-300/[0.052]", icon: "text-rose-200" },
-  sky: { surface: "border-sky-300/16 bg-sky-300/[0.055]", icon: "text-sky-200" },
-  blue: { surface: "border-blue-300/16 bg-blue-300/[0.052]", icon: "text-blue-200" }
-}
-
-// Flat lookup for every purchasable slug (subscription tiers + gift cards).
-const skuIndex = new Map<
-  string,
-  { name: string; priceCents: number; consumable: boolean; art: string | null; artWide: boolean }
->()
-for (const card of giftCards) {
-  skuIndex.set(card.id, {
-    name: card.name,
-    priceCents: card.priceCents,
-    consumable: true,
-    art: card.image,
-    artWide: false
-  })
-}
-// Every purchasable DURATION is its own slug, so the cart indexes by duration
-// slug rather than by product.
-for (const product of storeProducts) {
-  for (const price of product.prices) {
-    skuIndex.set(price.slug, {
-      name: `${product.name} · ${DURATION_LABEL[price.months]}`,
-      priceCents: price.priceCents,
-      consumable: false,
-      art: product.banner,
-      artWide: true
-    })
-  }
-}
 
 /**
  * A single payment brand mark.
@@ -123,9 +81,8 @@ export function Storefront({
   // nothing is preselected at a higher price than the customer asked for.
   const [selectedDuration, setSelectedDuration] = useState<Record<string, string>>({})
   const [category, setCategory] = useState<ProductCategory | "all">("all")
-  const [cart, setCart] = useState<CartItem[]>([])
-  const [isGift, setIsGift] = useState(false)
-  const [giftRecipient, setGiftRecipient] = useState("")
+  // One duration slug per product. Email gift cards have their own checkout.
+  const [cart, setCart] = useState<Record<string, string>>({})
   const [applyCredit, setApplyCredit] = useState(false)
   const [storeCreditCents, setStoreCreditCents] = useState(0)
   const [checkoutState, setCheckoutState] = useState<string | null>(null)
@@ -179,65 +136,41 @@ export function Storefront({
           id: c.id,
           products: c.id === "gift-cards" ? [] : storeProducts.filter((p) => p.category === c.id)
         }))
-        .filter((s) => s.products.length > 0 || s.id === "gift-cards"),
+        .filter((s) => s.products.length > 0 || s.id === "gift-cards")
+        .sort((a, b) => Number(a.id === "supporter") - Number(b.id === "supporter")),
     [category]
   )
 
-  const cartLines = cart
-    .map((item) => {
-      const info = skuIndex.get(item.slug)
-      if (!info) {
-        return null
-      }
-      return {
-        slug: item.slug,
-        name: info.name,
-        quantity: item.quantity,
-        total: info.priceCents * item.quantity,
-        consumable: info.consumable,
-        art: info.art,
-        artWide: info.artWide
-      }
-    })
-    .filter(Boolean) as Array<{
-    slug: string
-    name: string
-    quantity: number
-    total: number
-    consumable: boolean
-    art: string | null
-    artWide: boolean
-  }>
-
+  const cartLines = Object.values(cart).flatMap((slug) => {
+    const selected = findPrice(slug)
+    if (!selected) return []
+    const { product, price } = selected
+    return [{
+      id: product.id,
+      slug,
+      name: `${product.name} · ${DURATION_LABEL[price.months]} (${TERM_DAYS[price.months]} days)`,
+      total: price.priceCents,
+      art: product.banner
+    }]
+  })
   const total = cartLines.reduce((sum, item) => sum + item.total, 0)
 
-  // Store credit is display-only here; the server recomputes the real amount.
+  // Share the server's rules for the preview. The actual balance and amount
+  // are always checked again at checkout.
   const creditAvailable = signedIn && storeCreditCents > 0
-  const creditToApply = applyCredit && creditAvailable ? Math.min(storeCreditCents, total) : 0
-  const dueCents = total - creditToApply
+  const { creditCents: creditToApply, dueCents } = computeCreditApplication(
+    total, storeCreditCents, applyCredit && creditAvailable
+  )
   const fullCredit = creditToApply > 0 && dueCents === 0
-
-  // Checkout eligibility. A normal purchase delivers to the buyer's linked
-  // account; a gift delivers to a valid recipient username. The server enforces
-  // all of this too — these gates just keep the UI honest.
-  const validRecipient = /^[A-Za-z0-9_]{3,16}$/.test(giftRecipient.trim())
-  const deliveryReady = isGift ? validRecipient : Boolean(linkedUsername)
-  // An empty cart, or one whose total is zero, can never start a checkout.
-  // The server enforces this too — this only keeps the button honest.
+  const creditLimited = applyCredit && creditAvailable && !fullCredit && total > 0 && creditToApply < storeCreditCents
+  const deliveryReady = Boolean(linkedUsername?.trim())
   const hasPayableCart = cartLines.length > 0 && total > 0
-  const canCheckout = signedIn && hasPayableCart && deliveryReady
+  const canCheckout = signedIn && hasPayableCart && deliveryReady && (fullCredit || dueCents >= STRIPE_USD_MINIMUM_CENTS)
 
-  // Client-side view of the cart, used only to key the persisted attempt id.
-  // The server recomputes its own canonical fingerprint and is authoritative.
+  // Persist only the cart shape. Never send a username or a credit amount.
   const clientCartKey = useMemo(
-    () =>
-      JSON.stringify({
-        items: [...cart].map((item) => `${item.slug}x${item.quantity}`).sort(),
-        applyCredit,
-        isGift,
-        giftRecipient: isGift ? giftRecipient.trim().toLowerCase() : ""
-      }),
-    [cart, applyCredit, isGift, giftRecipient]
+    () => JSON.stringify({ items: Object.values(cart).sort(), applyCredit }),
+    [cart, applyCredit]
   )
 
   // Persist the active attempt id for THIS cart so a same-tab refresh resumes
@@ -274,26 +207,23 @@ export function Storefront({
     }
   }
 
-  function changeQuantity(slug: string, delta: number) {
+  function removeFromCart(productId: string) {
+    if (checkoutBusy) return
+    setCheckoutState(null)
     setCart((current) => {
-      const info = skuIndex.get(slug)
-      const max = info?.consumable ? 25 : 1
-      const existing = current.find((item) => item.slug === slug)
-
-      if (!existing) {
-        return delta > 0 ? [...current, { slug, quantity: 1 }] : current
-      }
-
-      const quantity = existing.quantity + delta
-      if (quantity <= 0) {
-        return current.filter((item) => item.slug !== slug)
-      }
-      return current.map((item) => (item.slug === slug ? { ...item, quantity: Math.min(quantity, max) } : item))
+      const next = { ...current }
+      delete next[productId]
+      return next
     })
   }
 
   function addToCart(slug: string) {
-    changeQuantity(slug, 1)
+    const selected = findPrice(slug)
+    if (checkoutBusy || !selected) return
+    const { product } = selected
+    const replaced = cart[product.id] && cart[product.id] !== slug
+    setCheckoutState(replaced ? `Updated the duration for ${product.name}.` : null)
+    setCart((current) => ({ ...current, [product.id]: slug }))
     // On mobile the cart sits below the whole product list — bring it into view
     // so the item visibly lands and checkout is right there, no long scroll.
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
@@ -307,7 +237,7 @@ export function Storefront({
     // Guard against double submission: a second click while the first request is
     // in flight would create a second checkout attempt. The server also collapses
     // duplicate attempts onto one order, but the button must not invite it.
-    if (checkoutBusy) {
+    if (checkoutBusy || !canCheckout) {
       return
     }
 
@@ -339,10 +269,8 @@ export function Storefront({
         body: JSON.stringify({
           provider,
           checkoutAttemptId,
-          isGift,
           applyStoreCredit: applyCredit,
-          giftRecipient: isGift ? giftRecipient.trim() || undefined : undefined,
-          items: cart.map((item) => ({ productId: item.slug, quantity: item.quantity }))
+          items: cartLines.map((item) => ({ productId: item.slug, quantity: 1 }))
         })
       })
 
@@ -448,8 +376,7 @@ export function Storefront({
                     <CardContent className="py-8">
                       <CardTitle className="display-font text-xl">Gift cards</CardTitle>
                       <p className="mt-2 max-w-prose text-sm leading-6 text-muted-foreground">
-                        Send RealFiction store credit by email. Delivered right away, never
-                        expires, no fees.
+                        Send RealFiction store credit by email. The recipient can claim it on their own account.
                       </p>
                       <div className="mt-6">
                         <GiftCardPurchaseForm buyerEmail={buyerEmail} />
@@ -462,15 +389,7 @@ export function Storefront({
                       <Badge variant="outline">Coming soon</Badge>
                       <CardTitle className="display-font text-xl">Gift cards</CardTitle>
                       <p className="max-w-prose text-sm leading-6 text-muted-foreground">
-                        We&apos;re building gift cards properly — secure one-time claim
-                        links, partial balances, and refunds that actually work. They
-                        aren&apos;t on sale yet, and we&apos;d rather say so than take your
-                        money for something half-finished.
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        Want to gift something today? Every rank and cosmetic can be sent
-                        to another player — tick <span className="text-slate-200">Send as a gift</span> in
-                        the cart.
+                        Email gift cards are currently unavailable. Purchases in the cart go to your linked Minecraft account.
                       </p>
                     </CardContent>
                   </Card>
@@ -506,7 +425,7 @@ export function Storefront({
               <ShoppingCart className="h-5 w-5 text-amber-200" />
               Server Cart
             </CardTitle>
-            <CardDescription>Secure payment methods available through Stripe Checkout.</CardDescription>
+            <CardDescription>Pay with store credit, Stripe, or both.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             {!signedIn ? (
@@ -518,25 +437,10 @@ export function Storefront({
               </div>
             ) : (
               <div className="rounded-lg border border-amber-200/14 bg-black/24 p-4">
-                <div className="text-sm font-semibold text-white">{isGift ? "Gift delivery" : "Delivery"}</div>
-
-                {isGift ? (
-                  <label className="mt-3 grid gap-2 text-sm font-medium">
-                    Their Minecraft username
-                    <Input
-                      autoComplete="off"
-                      placeholder="Recipient Minecraft username"
-                      value={giftRecipient}
-                      aria-invalid={giftRecipient.trim().length > 0 && !validRecipient}
-                      onChange={(event) => setGiftRecipient(event.target.value)}
-                    />
-                    <span className="text-xs font-normal text-muted-foreground">
-                      Enter the Minecraft username that should receive this gift.
-                    </span>
-                  </label>
-                ) : linkedUsername ? (
+                <div className="text-sm font-semibold text-white">Delivery</div>
+                {deliveryReady ? (
                   <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    Delivering to your linked Minecraft account:{" "}
+                    Delivering to{" "}
                     <span className="font-semibold text-emerald-200">{linkedUsername}</span>
                   </p>
                 ) : (
@@ -544,97 +448,50 @@ export function Storefront({
                     Link your Minecraft account before checkout so rewards know where to go.
                   </p>
                 )}
-
-                <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-200">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 accent-amber-400"
-                    checked={isGift}
-                    onChange={(event) => setIsGift(event.target.checked)}
-                  />
-                  Send as gift
-                </label>
               </div>
             )}
 
             <div className="grid gap-3">
               {cartLines.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-amber-200/18 bg-black/18 p-5 text-sm text-muted-foreground">
-                  Add a supporter rank, cosmetics, particles, pets, or lobby perks.
+                  Add cosmetics, particles, pets, username colors, or lobby perks.
                 </div>
               ) : (
-                cartLines.map((item) => {
-                  // Subscriptions / perks are one-per-account (max 1); gift
-                  // cards stack up to 25. Mirrors the cap in changeQuantity().
-                  const max = item.consumable ? 25 : 1
-                  const atMax = item.quantity >= max
-                  return (
-                  <div key={item.slug} className="rounded-lg border border-amber-200/14 bg-black/24 p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-start gap-3">
-                        {/* Same artwork as the product card and Stripe checkout.
-                            Gift cards ship no banner. */}
-                        {item.art ? (
+                cartLines.map((item) => (
+                  <div key={item.id} className="flex items-start justify-between gap-3 rounded-lg border border-amber-200/14 bg-black/24 p-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      {item.art ? (
                         <Image
                           alt=""
                           aria-hidden
                           src={item.art}
-                          width={item.artWide ? STORE_BANNER_WIDTH : 384}
-                          height={item.artWide ? STORE_BANNER_HEIGHT : 606}
-                          className={cn(
-                            "shrink-0 rounded border border-white/10 object-cover",
-                            item.artWide ? "h-9 w-[74px]" : "h-12 w-8"
-                          )}
+                          width={STORE_BANNER_WIDTH}
+                          height={STORE_BANNER_HEIGHT}
+                          className="h-9 w-[74px] shrink-0 rounded border border-white/10 object-cover"
                         />
-                        ) : null}
-                        <div className="min-w-0">
-                          <div className="font-semibold">{item.name}</div>
-                          <div className="text-sm text-muted-foreground">{formatCurrency(item.total)}</div>
-                        </div>
+                      ) : null}
+                      <div className="min-w-0">
+                        <div className="font-semibold">{item.name}</div>
+                        <div className="text-sm text-muted-foreground">{formatCurrency(item.total)}</div>
                       </div>
-                      <button
-                        aria-label={`Remove ${item.name}`}
-                        className="rounded-md p-2 text-muted-foreground hover:bg-amber-200/10 hover:text-amber-100"
-                        onClick={() => setCart((current) => current.filter((line) => line.slug !== item.slug))}
-                        type="button"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
                     </div>
-                    <div className="mt-3 flex items-center gap-3">
-                      <button
-                        aria-label={`Decrease ${item.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-amber-200/30 bg-black/40 text-amber-100 transition hover:border-amber-200/60 hover:bg-amber-200/10 disabled:opacity-40"
-                        onClick={() => changeQuantity(item.slug, -1)}
-                        type="button"
-                      >
-                        <Minus className="h-4 w-4" aria-hidden />
-                      </button>
-                      <span className="min-w-[1.5rem] text-center font-mono text-base font-semibold text-slate-100">
-                        {item.quantity}
-                      </span>
-                      <button
-                        aria-label={`Increase ${item.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-amber-200/30 bg-black/40 text-amber-100 transition hover:border-amber-200/60 hover:bg-amber-200/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-amber-200/30 disabled:hover:bg-black/40"
-                        onClick={() => changeQuantity(item.slug, 1)}
-                        disabled={atMax}
-                        title={atMax ? (item.consumable ? "Max 25 per order" : "Only one per account") : undefined}
-                        type="button"
-                      >
-                        <Plus className="h-4 w-4" aria-hidden />
-                      </button>
-                    </div>
-                    {atMax ? (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {item.consumable
-                          ? "That's the most you can add to one order (25)."
-                          : "Just one of these per account — it's a perk, not a stackable item."}
-                      </p>
-                    ) : null}
+                    <button
+                      aria-label={`Remove ${item.name}`}
+                      className="rounded-md p-2 text-muted-foreground hover:bg-amber-200/10 hover:text-amber-100"
+                      disabled={checkoutBusy}
+                      onClick={() => removeFromCart(item.id)}
+                      type="button"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
-                  )
-                })
+                ))
               )}
+              {cartLines.length > 0 ? (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  One-time payment. Does not automatically renew. Adding a different duration replaces the one in your cart.
+                </p>
+              ) : null}
             </div>
 
             {/* Store credit — only when signed in with a positive balance. */}
@@ -650,13 +507,24 @@ export function Storefront({
                   type="checkbox"
                   className="h-4 w-4 accent-amber-300"
                   checked={applyCredit}
-                  onChange={(event) => setApplyCredit(event.target.checked)}
+                  disabled={checkoutBusy}
+                  onChange={(event) => {
+                    setCheckoutState(null)
+                    setApplyCredit(event.target.checked)
+                  }}
                 />
               </label>
             ) : null}
 
+            {creditLimited ? (
+              <p className="text-xs leading-5 text-amber-100" role="status">
+                Stripe requires a minimum payment of {formatCurrency(STRIPE_USD_MINIMUM_CENTS)}. You’ll keep{" "}
+                {formatCurrency(storeCreditCents - creditToApply)} in store credit.
+              </p>
+            ) : null}
+
             {/* Totals — break down credit when applied, otherwise a plain total. */}
-            <div className="space-y-2 border-t border-border pt-4">
+            <div className="space-y-2 border-t border-border pt-4" aria-live="polite">
               {creditToApply > 0 ? (
                 <>
                   <div className="flex items-center justify-between text-sm text-muted-foreground">
@@ -684,7 +552,7 @@ export function Storefront({
               <Button asChild className="w-full">
                 <Link href="/account">Sign in to checkout</Link>
               </Button>
-            ) : !isGift && !linkedUsername ? (
+            ) : !deliveryReady ? (
               <Button asChild className="w-full" variant="outline">
                 <Link href="/account">Link Minecraft account</Link>
               </Button>
@@ -692,17 +560,12 @@ export function Storefront({
               <div className="grid gap-2">
                 <Button
                   aria-label="Place order with store credit"
-                  disabled={!canCheckout}
+                  disabled={!canCheckout || checkoutBusy}
                   onClick={() => checkout("stripe")}
                   type="button"
                 >
-                  Place order with store credit
+                  {checkoutBusy ? "Placing order…" : "Place order with store credit"}
                 </Button>
-                {isGift && !validRecipient ? (
-                  <p className="text-xs text-muted-foreground">
-                    Enter the recipient&apos;s Minecraft username to continue.
-                  </p>
-                ) : null}
               </div>
             ) : (
               <div className="grid gap-2">
@@ -713,7 +576,7 @@ export function Storefront({
                   type="button"
                 >
                   <span>
-                    {checkoutBusy ? "Starting checkout…" : creditToApply > 0 ? "Pay the rest" : "Checkout"}
+                    {checkoutBusy ? "Starting checkout…" : creditToApply > 0 ? `Pay ${formatCurrency(dueCents)}` : "Checkout"}
                   </span>
                 </Button>
                 {/* Representative marks, not an accepted-methods list. Stripe
@@ -744,11 +607,6 @@ export function Storefront({
                     currency, and purchase amount.
                   </p>
                 </div>
-                {isGift && !validRecipient ? (
-                  <p className="text-xs text-muted-foreground">
-                    Enter the recipient&apos;s Minecraft username to continue.
-                  </p>
-                ) : null}
               </div>
             )}
 

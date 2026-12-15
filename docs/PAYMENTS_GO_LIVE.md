@@ -1,104 +1,91 @@
-# Payments: test → live runbook
+# RealFiction payment launch checklist
 
-The store checkout is **fully built in code** (`lib/payments.ts`,
-`app/api/store/checkout/route.ts`, `app/api/store/paypal/capture/route.ts`,
-`app/api/webhooks/stripe/route.ts`, `app/api/webhooks/paypal/route.ts`). Turning
-it on is purely configuration: set the secrets on the Cloudflare `realfiction`
-Worker and point the provider webhooks at the deployed URLs.
+A working Checkout page alone does not prove payment delivery. Verify the database,
+the live Stripe destination, the Worker and RealCore before announcing sales.
+Use [Stripe setup](STRIPE_SETUP.md) for the event list and failure handling.
 
-- **Card, Apple Pay, Google Pay → Stripe Checkout.** Apple Pay and Google Pay
-  appear automatically in Stripe's hosted Checkout on supported devices — no
-  extra code or buttons.
-- **PayPal → PayPal Orders v2** (create + capture).
+## 1. Verify which purchases are supported
 
-See `docs/STRIPE_SETUP.md` for the Stripe-account specifics (incl. the warning
-not to reuse the Ko‑fi-managed account).
+- Sign in with a verified email address and exactly one verified Minecraft link.
+  Ordinary purchases use the linked account name and UUID, including the Floodgate
+  prefix for Bedrock. The checkout endpoint refuses username gifts and alternate
+  recipients. Check that both Java and Bedrock accounts receive their own rewards.
+- New **RealVIP and RealSupporter rank purchases are paused** until their group
+  grants are verified. Leave historical orders and entitlements intact. Only
+  products mapped in `lib/store/catalog.ts` with matching database prices,
+  durations and permission metadata can start a new game-item purchase.
+- Sell one term per product family, quantity one. Terms run 30, 90, 180 or 365
+  days with a single charge. Active or unresolved access for the same buyer or
+  player blocks another purchase in that family. Resume the existing checkout
+  or wait for the prior term to expire. Do not promise stacking or auto-renewal.
+  Ordinary checkout limits accounts to 10 attempts per five minutes.
+- A fully credit-funded order needs no Stripe Session. Mixed payments reserve
+  only the applied credit and charge the remaining balance.
+- Email gift cards have a separate checkout and delivery system. Keep sales
+  disabled pending review of stored-value rules, tax treatment, claim encryption,
+  abuse limits, email delivery and reversals. See `lib/gift-card/checkout-policy.ts`.
+  Existing claims and refunds still need their original keys and records.
 
-## Environment variables (Cloudflare Worker → Settings → Variables and Secrets)
+## 2. Validate an isolated deployment
 
-| Variable | Type | Test value | Live value |
-| --- | --- | --- | --- |
-| `STRIPE_SECRET_KEY` | Secret | `sk_test_…` | `sk_live_…` |
-| `STRIPE_WEBHOOK_SECRET` | Secret | test endpoint `whsec_…` | live endpoint `whsec_…` |
-| `PAYPAL_CLIENT_ID` | Secret | sandbox app id | live app id |
-| `PAYPAL_CLIENT_SECRET` | Secret | sandbox app secret | live app secret |
-| `PAYPAL_WEBHOOK_ID` | Variable | sandbox webhook id | live webhook id |
-| `PAYPAL_ENVIRONMENT` | Variable | `sandbox` | `production` (also accepts `live`) |
-| `NEXT_PUBLIC_SITE_URL` | Variable | already set → `https://realfiction.live` | same |
+Use a separate Stripe sandbox, non-production Worker or localhost, isolated
+Supabase data, test mailboxes and a separate Minecraft test server. Never use
+the public site, live credentials, production player data or real charges for tests.
+Set the sandbox site URL explicitly, for example `http://localhost:3000`.
+Use `STRIPE_ENVIRONMENT=test` and matching sandbox keys. Configure the same
+nine events against that environment's `/api/webhooks/stripe` path.
 
-`STRIPE_*` / `PAYPAL_CLIENT_*` hold credentials → store as **encrypted
-Secrets** (like `SUPABASE_SERVICE_ROLE_KEY`). After changing any of them,
-**redeploy** the Worker so the new values are picked up.
+1. Apply the reviewed migrations, including `20261215202550_guard_ordinary_store_access.sql`.
+   Check product prices, term lengths and permission mappings against the catalog.
+2. Verify a paid sandbox order from checkout through the signed webhook,
+   `webhook_events.processed_at`, order, entitlement, `reward_queue`, RealCore
+   acknowledgement, correct LuckPerms node and `email_deliveries`. A return
+   URL alone proves nothing. Verify the feature in game, then check expiry.
+3. Repeat with mixed and full credit. Exercise two open tabs, duplicate
+   deliveries, a temporary database failure plus retry, an expired checkout,
+   a failed delayed payment, a full refund and a partial refund. Check that
+   access, credit and notifications change only once.
+4. Verify disabled ranks, username gifts, missing or ambiguous links, repeated
+   products and overlapping active terms are rejected before payment.
+5. Run the project tests and type checks. Verify webhook delivery independently
+   of scheduled reconciliation, which can also recover a paid order.
 
-## Webhook endpoints
+## 3. Configure production
 
-Both must be reachable publicly and have their signing identifier configured, or
-**paid orders will not be fulfilled** (the checkout succeeds but the reward never
-delivers).
+Use the dedicated RealFiction account. Check activation, payment and payout
+status, outstanding verification requirements, customer support details,
+statement descriptor, approved payment methods and applicable tax settings.
+Keep the public site on live mode throughout.
 
-**Stripe** → Developers → Webhooks → Add endpoint
-`https://realfiction.live/api/webhooks/stripe`, events:
-- `checkout.session.completed`
-- `checkout.session.async_payment_succeeded`
-- `checkout.session.async_payment_failed`
-- `checkout.session.expired`
-- `refund.created`
-- `refund.updated`
-- `refund.failed`
-- `charge.dispute.created`
-- `charge.dispute.closed`
+| Setting | Production requirement |
+| --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | `https://realfiction.live` in the build and Worker runtime |
+| `STRIPE_ENVIRONMENT` | `live` in the Worker runtime |
+| `STRIPE_SECRET_KEY` | Encrypted live server key from RealFiction, preferably restricted |
+| `STRIPE_WEBHOOK_SECRET` | Encrypted signing secret for the live destination below |
+| Supabase | Correct public build settings, runtime project URL and encrypted `SUPABASE_SERVICE_ROLE_KEY` |
+| RealCore | Matching server authentication and working reward polling and acknowledgements |
+| Email | Encrypted `RESEND_API_KEY`, verified `EMAIL_FROM` and correct `EMAIL_SUPPORT_ADDRESS` |
 
-Also set `STRIPE_ENVIRONMENT=live`. The webhook fails closed without it and
-rejects any event whose `livemode` does not match.
+Configure **one live Snapshot destination** at
+`https://realfiction.live/api/webhooks/stripe`. Subscribe to all nine events
+listed in [Stripe setup](STRIPE_SETUP.md#webhook-endpoint). Check its status and
+delivery history. Deploy the verified Worker version with the matching runtime
+bindings, database migration and five-minute scheduled handler.
 
-Copy the endpoint's **Signing secret** → `STRIPE_WEBHOOK_SECRET`.
+PayPal is independent and disabled by default. Neither `sandbox` nor `production`
+enables it. Leave it disabled unless reviewed separately. Its opt-in requires
+`PAYPAL_ENVIRONMENT=live`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` and
+`PAYPAL_WEBHOOK_ID` for `https://realfiction.live/api/webhooks/paypal`.
+Its events are `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.REFUNDED` and
+`PAYMENT.CAPTURE.REVERSED`.
 
-**PayPal** → your app → Webhooks → Add `https://realfiction.live/api/webhooks/paypal`,
-events:
-- `PAYMENT.CAPTURE.COMPLETED`
-- `PAYMENT.CAPTURE.REFUNDED`
-- `PAYMENT.CAPTURE.REVERSED`
+## 4. Observe normal traffic and handle incidents
 
-Copy the **Webhook ID** → `PAYPAL_WEBHOOK_ID`.
-
-## Step 1 — Test / sandbox (do this first)
-
-1. Stripe (Test mode toggle ON): copy `sk_test_…` → `STRIPE_SECRET_KEY`.
-   Add the **test** webhook endpoint above → `STRIPE_WEBHOOK_SECRET`.
-2. PayPal Developer Dashboard → **Sandbox** app: copy id/secret →
-   `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET`. Add the **sandbox** webhook →
-   `PAYPAL_WEBHOOK_ID`. Keep `PAYPAL_ENVIRONMENT=sandbox`.
-3. Redeploy the Worker.
-4. Run a full fake purchase end-to-end (see Verification). Cards never charge in
-   test mode; PayPal uses a sandbox buyer account.
-
-### Verification (test mode)
-
-- On `/store`, add an item, enter a Minecraft username (or sign in), and click
-  **Checkout** → you should land on Stripe Checkout. Pay with test card
-  `4242 4242 4242 4242`, any future expiry, any CVC/ZIP. Apple/Google Pay should
-  also appear on a supported device.
-- Click **Pay with PayPal** → you should land on the PayPal sandbox approval
-  page; approve with a sandbox buyer.
-- After each, confirm the order moves to fulfilled (account page → Recent
-  Purchases) — this proves the **webhook** path works. If it stays pending, the
-  webhook secret/id or the endpoint URL is wrong.
-- Test a refund from each dashboard and confirm the entitlement is revoked.
-
-## Step 2 — Go live (after test passes)
-
-1. Swap the four secrets to their **live** values (`sk_live_…`, live PayPal
-   app id/secret) and add **live** webhook endpoints (new signing secret +
-   webhook id).
-2. Set `PAYPAL_ENVIRONMENT=production`.
-3. Stripe → Settings → Payment methods: enable **Apple Pay** and **Google Pay**,
-   and register the domain `realfiction.live` for Apple Pay.
-4. Redeploy. Do one small **real** purchase of each type and refund it to
-   confirm the live path + payouts.
-
-## Notes
-
-- Until a provider's keys are set, its button returns a friendly
-  *"… payments are not ready yet"* (HTTP 503) — expected.
-- Prices are server-side (`lib/store-server.ts` resolves them from the DB), so a
-  tampered client cart can't change what's charged.
+Monitor live delivery history, failed webhooks, unresolved orders, payment
+reviews, undelivered rewards and mail queue failures. Follow the first genuine
+purchase through delivery without creating a test transaction on production.
+If delivery breaks, pause new sales while preserving webhook processing,
+reconciliation, claim keys and existing order history. Resolve the cause before
+replaying failed events. Never manually grant a second reward or release a
+credit hold on the basis of a local timeout.

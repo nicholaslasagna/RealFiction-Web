@@ -46,13 +46,13 @@ test("a paid session is the recovery case", () => {
   )
 })
 
-test("a succeeded PaymentIntent counts as paid even if the session lags", () => {
+test("an unsettled session holds until its payment status agrees with the successful intent", () => {
   assert.equal(
     classifyPendingSession(
       { ...BASE, status: "complete", payment_status: "unpaid", payment_intent: { id: "pi_1", status: "succeeded" } },
       EXPECTED
     ),
-    "paid_fulfilled"
+    "async_pending"
   )
 })
 
@@ -77,17 +77,17 @@ test("an open unpaid session is still payable and is only retried", () => {
   )
 })
 
-test("EXPIRED AND UNPAID is the only branch that may cancel", () => {
+test("expiry without an intent can cancel an explicitly unpaid session", () => {
   assert.equal(
     classifyPendingSession({ ...BASE, status: "expired", payment_status: "unpaid" }, EXPECTED),
     "expired_unpaid_cancelled"
   )
 })
 
-test("a canceled PaymentIntent is a terminal failure", () => {
+test("a canceled PaymentIntent on a closed session is a terminal failure", () => {
   assert.equal(
     classifyPendingSession(
-      { ...BASE, status: "open", payment_status: "unpaid", payment_intent: { id: "pi_1", status: "canceled" } },
+      { ...BASE, status: "complete", payment_status: "unpaid", payment_intent: { id: "pi_1", status: "canceled" } },
       EXPECTED
     ),
     "payment_failed_cancelled"
@@ -170,12 +170,14 @@ function fakeDb(order: Partial<Order> = {}) {
     } as Order,
     calls: [] as { fn: string; args: Record<string, unknown> }[],
     claimable: true,
-    cancelled: 0
+    cancelled: 0,
+    overrides: new Map<string, unknown>()
   }
 
   currentClient = {
     rpc: async (fn: string, args: Record<string, unknown>) => {
       state.calls.push({ fn, args })
+      if (state.overrides.has(fn)) return state.overrides.get(fn)
       if (fn === "claim_pending_reconciliations") {
         if (!state.claimable) return { data: [], error: null }
         state.claimable = false
@@ -233,7 +235,7 @@ function fakeDb(order: Partial<Order> = {}) {
 const ENV = {
   SUPABASE_URL: "https://project.supabase.co",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-value",
-  STRIPE_SECRET_KEY: "stripe-secret-value",
+  STRIPE_SECRET_KEY: "rk_live_fixture",
   STRIPE_ENVIRONMENT: "live"
 }
 
@@ -390,6 +392,24 @@ test("the batch size is bounded and passed to the claim", async () => {
   assert.equal(claim?.args.p_min_age_seconds, RECONCILE_DEFAULTS.minAgeSeconds)
 })
 
+test("invalid mode or key leaves orders unclaimed and makes no provider requests", async () => {
+  for (const override of [
+    { STRIPE_ENVIRONMENT: undefined },
+    { STRIPE_ENVIRONMENT: "production" },
+    { STRIPE_SECRET_KEY: "pk_live_fixture" },
+    { STRIPE_SECRET_KEY: "rk_test_fixture" }
+  ]) {
+    const db = fakeDb()
+    const stripe = stripeReturning(PAID)
+    await reconcilePendingStripeOrders({ ...ENV, ...override }, {
+      fetchImpl: stripe.impl,
+      fulfil: async () => assert.fail("unexpected fulfilment")
+    })
+    assert.deepEqual(stripe.seen, [])
+    assert.deepEqual(db.calls, [])
+  }
+})
+
 test("missing configuration claims NOTHING", async () => {
   const db = fakeDb()
   const result = await reconcilePendingStripeOrders(
@@ -418,4 +438,86 @@ test("logs carry only safe categories — no secrets, no provider payload", asyn
   assert.ok(!body.includes(ENV.SUPABASE_SERVICE_ROLE_KEY))
   assert.ok(!/amount_total|payment_intent|latest_charge|cs_1/.test(body), "no provider payload or session id")
   assert.match(body, /paid_fulfilled/)
+})
+
+const EXPIRED = { ...BASE, status: "expired", payment_status: "unpaid" }
+
+test("a genuine expired, unpaid live session may have a null PaymentIntent", () => {
+  const session = { ...EXPIRED, id: "cs_live_expired", payment_intent: null }
+  assert.equal(classifyPendingSession(session, { ...EXPECTED, sessionId: session.id }), "expired_unpaid_cancelled")
+})
+
+test("incomplete or conflicting Stripe evidence never releases a reservation", async () => {
+  for (const payment_intent of [null, { id: "pi_1", status: "canceled" }]) {
+    for (const change of [
+      { livemode: undefined }, { currency: undefined }, { amount_total: undefined },
+      { payment_status: undefined }, { payment_status: "unknown" }, { status: undefined },
+      { id: "" }, { metadata: {} }, { client_reference_id: "another-order" }
+    ]) {
+      const db = fakeDb()
+      const result = await reconcilePendingStripeOrders(ENV, {
+        fetchImpl: stripeReturning({ ...EXPIRED, payment_intent, ...change }).impl,
+        fulfil: async () => assert.fail("unexpected fulfilment")
+      })
+      assert.equal(db.cancelled, 0, JSON.stringify(Object.keys(change)))
+      assert.equal(result.retried + result.review, 1)
+      assert.equal(result.failed, 0)
+    }
+  }
+})
+
+test("a still-payable session or uncertain intent cannot release store credit", () => {
+  const canceled = { id: "pi_1", status: "canceled" }
+  for (const session of [
+    { ...EXPIRED, status: "open", payment_intent: canceled },
+    { ...EXPIRED, payment_intent: "pi_1" },
+    { ...EXPIRED, payment_intent: { status: "canceled" } },
+    { ...EXPIRED, payment_intent: { id: "pi_1", status: "processing" } },
+    { ...EXPIRED, payment_intent: { id: "pi_1", status: "succeeded" } },
+    { ...EXPIRED, payment_intent: { id: "pi_1", status: "unknown" } }
+  ]) {
+    assert.match(classifyPendingSession(session, EXPECTED), /^(open_unpaid|async_pending|provider_unavailable)$/)
+  }
+  for (const amount of [0, -1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(classifyPendingSession(
+      { ...EXPIRED, amount_total: amount }, { ...EXPECTED, amountCents: amount }
+    ), "mismatch_review")
+  }
+})
+
+test("a failed, empty or negative cancellation acknowledgement never marks an order resolved", async () => {
+  for (const reply of [
+    { error: { message: "failed" }, data: [{ cancelled: true }] },
+    { error: null, data: [{ cancelled: false }] },
+    { error: null, data: [] },
+    { error: null, data: null }
+  ]) {
+    const db = fakeDb()
+    db.overrides.set("cancel_reconciled_unpaid_order", reply)
+    const result = await reconcilePendingStripeOrders(ENV, {
+      fetchImpl: stripeReturning(EXPIRED).impl,
+      fulfil: async () => assert.fail("unexpected fulfilment")
+    })
+    assert.equal(result.failed, 1)
+    assert.equal(result.retried, 1)
+    assert.equal(result.cancelled, 0)
+    const finish = db.calls.find((call) => call.fn === "finish_pending_reconciliation")
+    assert.equal(finish?.args.p_disposition, "retry")
+    assert.equal(finish?.args.p_outcome, "provider_unavailable")
+  }
+})
+
+test("claim and finish errors are counted without reporting unconfirmed results", async () => {
+  for (const fn of ["claim_pending_reconciliations", "finish_pending_reconciliation"]) {
+    const db = fakeDb()
+    db.overrides.set(fn, { error: { message: "failed" }, data: [{ disposition: "retry" }] })
+    const stripe = stripeReturning(null)
+    const result = await reconcilePendingStripeOrders(ENV, {
+      fetchImpl: stripe.impl, fulfil: async () => assert.fail("unexpected fulfilment")
+    })
+    assert.equal(stripe.seen.length, fn === "claim_pending_reconciliations" ? 0 : 1)
+    assert.equal(result.failed, 1)
+    assert.equal(result.retried, 0)
+    assert.equal(result.cancelled, 0)
+  }
 })

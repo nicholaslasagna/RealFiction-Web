@@ -115,10 +115,15 @@ export async function issueGiftCardForPaidOrder(
  */
 export async function isGiftCardOrder(orderId: string): Promise<boolean> {
   const supabase = getSupabaseServiceRoleClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("order_items")
     .select("products(category)")
     .eq("order_id", orderId)
+
+  // An unavailable classifier must never route a gift card to ordinary rewards.
+  if (error) {
+    throw new Error("Could not determine the paid order type.")
+  }
 
   const rows = (data ?? []) as Array<{ products?: { category?: string } | { category?: string }[] | null }>
   if (rows.length !== 1) {

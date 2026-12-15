@@ -62,11 +62,12 @@ route handlers and never reach the browser.
 | Secret | Powers |
 | --- | --- |
 | `SUPABASE_SERVICE_ROLE_KEY` | Order/entitlement/reward writes, webhooks, plugin endpoints |
-| `STRIPE_SECRET_KEY` | Stripe checkout creation |
+| `STRIPE_ENVIRONMENT` | Set runtime mode to `live` for production |
+| `STRIPE_SECRET_KEY` | Matching live server key for Checkout and recovery |
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signature verification |
 | `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` | PayPal checkout + capture |
 | `PAYPAL_WEBHOOK_ID` | PayPal webhook verification |
-| `PAYPAL_ENVIRONMENT` | `sandbox` or `live` (config, not secret) |
+| `PAYPAL_ENVIRONMENT` | Optional live-only opt-in. Leave disabled unless separately approved |
 | `VOTE_WEBHOOK_SECRET` | Optional legacy vote callback fallback |
 | `REALCORE_PLUGIN_SECRET` | RealCore and RealVoteBridge HMAC auth |
 | `REALCORE_ALLOW_SHARED_SECRET` | Leave **unset** in production (HMAC only) |
@@ -89,7 +90,8 @@ The site builds and deploys with **zero** secrets. Until each is configured:
 ## Provider wiring (after secrets are set)
 
 - Stripe webhook endpoint → `https://realfiction.live/api/webhooks/stripe`; the
-  signing secret must equal `STRIPE_WEBHOOK_SECRET`.
+  signing secret must equal `STRIPE_WEBHOOK_SECRET`. Use all nine events in
+  [Stripe setup](STRIPE_SETUP.md) and the [launch checklist](PAYMENTS_GO_LIVE.md).
 - PayPal webhook endpoint → `https://realfiction.live/api/webhooks/paypal`; the
   webhook id must equal `PAYPAL_WEBHOOK_ID`.
 - See `docs/STAGING_SUPABASE_CHECKLIST.md` for migrations and

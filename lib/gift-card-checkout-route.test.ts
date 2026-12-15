@@ -27,7 +27,9 @@ const ENV = {
   // treatment of stored value at sale is an unresolved Dashboard decision, and
   // the gate fails closed without it.
   GIFT_CARD_TAX_TREATMENT_REVIEWED: "no_tax_at_sale",
-  STRIPE_SECRET_KEY: "stripe-secret-value",
+  STRIPE_SECRET_KEY: "sk_live_fixture",
+  STRIPE_WEBHOOK_SECRET: "whsec_fixture",
+  STRIPE_ENVIRONMENT: "live",
   // The abuse controls are mandatory; checkout 503s without this.
   ABUSE_SUBJECT_PEPPER: "test-pepper-not-a-secret",
   NEXT_PUBLIC_SITE_URL: "https://realfiction.live"
@@ -198,6 +200,22 @@ const VALID = {
 // The happy path
 // ===========================================================================
 
+test("the public request host refuses a fully paired sandbox setup before creating a gift-card order", async () => {
+  reset()
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
+    STRIPE_ENVIRONMENT: "test",
+    STRIPE_SECRET_KEY: "rk_test_fixture"
+  })
+  try {
+    assert.equal((await post(VALID)).status, GIFT_CARD_UNAVAILABLE.status)
+    assert.deepEqual(state.stripeBodies, [])
+    assert.deepEqual(state.attachedSessions, [])
+  } finally {
+    reset()
+  }
+})
+
 test("A MISSING ABUSE PEPPER IS REFUSED BY THE GATE, not by the velocity check", async () => {
   // The launch-gate regression. Before this, the storefront rendered a purchase
   // form while the route 503'd on every submission — the customer found out
@@ -213,6 +231,19 @@ test("A MISSING ABUSE PEPPER IS REFUSED BY THE GATE, not by the velocity check",
   assert.equal(body.error, GIFT_CARD_UNAVAILABLE.message)
   assert.deepEqual(state.orders, [], "NO ORDER")
   assert.deepEqual(state.stripeBodies, [], "NO STRIPE CALL")
+})
+
+test("a gift purchase with incomplete Stripe configuration stops before order creation", async () => {
+  reset()
+  delete process.env.STRIPE_WEBHOOK_SECRET
+  try {
+    const response = await post(VALID)
+    assert.equal(response.status, 503)
+    assert.deepEqual(state.orders, [])
+    assert.deepEqual(state.stripeBodies, [])
+  } finally {
+    Object.assign(process.env, ENV)
+  }
 })
 
 test("a valid $25 request returns a Stripe Checkout URL", async () => {

@@ -1,17 +1,15 @@
 import type { Metadata } from "next"
 import Image from "next/image"
 import Link from "next/link"
-// All trust-card icons were removed for a cleaner look — no lucide
-// imports needed here anymore.
 
 import { HolidayStoreBanner } from "@/components/holiday-store-banner"
 import { Reveal } from "@/components/reveal"
 import { FairPlayPromise } from "@/components/store/fair-play"
 import { Storefront } from "@/components/storefront"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { evaluateGiftCardAvailability } from "@/lib/gift-card/checkout-policy"
 import { isGiftCardCryptoConfigured } from "@/lib/gift-card/crypto"
+import { isStripeConfigured } from "@/lib/payment-readiness"
 import { getStorefrontAccess } from "@/lib/store/ownership"
 import { getVerifiedMinecraftLink } from "@/lib/store-server"
 import { getAuthenticatedUser } from "@/lib/supabase/server"
@@ -19,7 +17,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/server"
 export const metadata: Metadata = {
   title: "Store",
   description:
-    "RealFiction store: cosmetic supporter access, pets, particles, username colors, and lobby perks, sold as one-time payments for 1, 3, 6, or 12 months."
+    "Choose RealFiction cosmetics, pets, particles, username colors, and lobby perks with one-time payments for 30, 90, 180, or 365 days."
 }
 
 // Checkout eligibility (signed in + linked account) is gated in the cart, so
@@ -37,6 +35,7 @@ export default async function StorePage() {
   // by editing state, and a missing key renders the coming-soon card rather
   // than a purchase form that would fail at checkout.
   const giftCards = evaluateGiftCardAvailability(process.env, {
+    stripeConfigured: isStripeConfigured(process.env),
     cryptoConfigured: isGiftCardCryptoConfigured(process.env)
   })
   return (
@@ -58,12 +57,11 @@ export default async function StorePage() {
               RealFiction Store
             </h1>
             <p className="mt-5 max-w-3xl text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
-              Cosmetic supporter access, pets, particles, username colors, and lobby perks —
-              bought for 1, 3, 6, or 12 months at a time. One-time payments that never renew
-              on their own. No paid power, no gameplay shortcuts.
+              Choose cosmetics, pets, particles, username colors, and lobby perks for 30, 90, 180,
+              or 365 days. Every purchase is a one-time payment. No paid power, no gameplay shortcuts.
             </p>
             <Button asChild className="mt-7" variant="outline">
-              <Link href="/account">Link your Minecraft account</Link>
+              <Link href="/account">{link ? "View your account" : "Link your Minecraft account"}</Link>
             </Button>
           </Reveal>
         </div>
@@ -75,9 +73,9 @@ export default async function StorePage() {
             a generic SaaS feature row. */}
         <Reveal className="grid gap-3 md:grid-cols-3">
           {[
-            { label: "Checkout", body: "One-time payment through Stripe. Nothing renews automatically." },
+            { label: "Checkout", body: "Pay once with store credit or Stripe. Nothing renews automatically." },
             { label: "Delivery", body: "Access is delivered to your linked Minecraft account." },
-            { label: "What's sold", body: "Fixed periods of cosmetic access. Buying more time extends what you have." }
+            { label: "What's sold", body: "Choose one duration per item. You can buy it again after your access expires." }
           ].map((item) => (
             <div
               key={item.label}

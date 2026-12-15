@@ -65,7 +65,7 @@ Object.assign(process.env, {
   ABUSE_SUBJECT_PEPPER: "test-pepper-not-a-secret",
   SUPABASE_URL: "https://project.supabase.co",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-not-a-real-key",
-  STRIPE_SECRET_KEY: "sk_test_not_a_real_key_for_tests",
+  STRIPE_SECRET_KEY: "sk_live_fixture",
   STRIPE_ENVIRONMENT: "live",
   STRIPE_WEBHOOK_SECRET: "whsec_test_secret_for_signing_only",
   NEXT_PUBLIC_SITE_URL: "https://realfiction.live",
@@ -109,7 +109,7 @@ function account(email: string) {
      insert into public.profiles (id,email) values ('${id}','${email}') on conflict do nothing;
      insert into public.minecraft_account_links
        (user_id,minecraft_username,minecraft_uuid,verification_code,status,verified_at)
-     values ('${id}','P${seq}','${uuid(55550000)}','C${seq}','verified',now()) on conflict do nothing;`
+     values ('${id}','Player${seq}','${uuid(55550000)}','C${seq}','verified',now()) on conflict do nothing;`
   )
   session.user = { id, email, email_confirmed_at: "2026-01-01T00:00:00Z" }
   return id
@@ -177,7 +177,7 @@ test("ORDINARY: Stripe paid, webhook lost, reconciliation fulfils exactly once",
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: false,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const body = (await response.json()) as { orderId?: string; error?: string }
@@ -185,13 +185,13 @@ test("ORDINARY: Stripe paid, webhook lost, reconciliation fulfils exactly once",
   const orderId = body.orderId as string
   const sessionId = stripe.lastSessionId
 
-  assert.match(stripe.requests[0], /unit_amount%5D=1299/, "Stripe was asked for $12.99")
+  assert.match(stripe.requests[0], /unit_amount%5D=799/, "Stripe was asked for $7.99")
   assert.equal(status(orderId), "pending", "THE WEBHOOK NEVER ARRIVES — the order sits pending")
   assert.deepEqual(entitlements(userId), [], "no entitlement")
   assert.deepEqual(rewardsFor(userId), [], "no reward")
 
   // Stripe HAS the money. Reconciliation finds out.
-  stripe.session = paidSession(sessionId, orderId, 1299)
+  stripe.session = paidSession(sessionId, orderId, 799)
   age(orderId)
 
   const result = await reconcile()
@@ -201,12 +201,12 @@ test("ORDINARY: Stripe paid, webhook lost, reconciliation fulfils exactly once",
   assert.equal(status(orderId), "fulfilled")
   const granted = entitlements(userId)
   assert.equal(granted.length, 1, "exactly one entitlement change")
-  assert.equal(granted[0].entitlement_key, "product:realvip-3m")
+  assert.equal(granted[0].entitlement_key, "product:realpets-3m")
   assert.equal(granted[0].three_months, true, "existing three-month stacking, unchanged")
 
   const rewards = rewardsFor(userId)
-  assert.equal(rewards.length, 1, "exactly one RealVIP reward")
-  assert.equal(rewards[0].reward_key, "store.realvip-3m")
+  assert.equal(rewards.length, 1, "exactly one RealPets reward")
+  assert.equal(rewards[0].reward_key, "store.realpets-3m")
 
   const emailCount = Number(sql(DB, `select count(*) from public.email_deliveries where order_id='${orderId}'`))
   assert.equal(emailCount, 1, "exactly one confirmation email")
@@ -217,7 +217,7 @@ test("ORDINARY: Stripe paid, webhook lost, reconciliation fulfils exactly once",
       id: `evt_late_${seq}`,
       type: "checkout.session.completed",
       livemode: true,
-      data: { object: { id: sessionId, metadata: { order_id: orderId }, payment_status: "paid", payment_intent: "pi_late", amount_total: 1299, currency: "usd" } }
+      data: { object: { id: sessionId, metadata: { order_id: orderId }, payment_status: "paid", payment_intent: "pi_late", amount_total: 799, currency: "usd" } }
     })
   )
 
@@ -234,7 +234,7 @@ test("ORDINARY: Stripe paid, webhook lost, reconciliation fulfils exactly once",
 // 2. MIXED PAYMENT
 // ===========================================================================
 
-test("MIXED: $5 credit held, $7.99 paid, webhook lost, reconciliation consumes $5 once", async () => {
+test("MIXED: $5 credit held, $2.99 paid, webhook lost, reconciliation consumes $5 once", async () => {
   stripe.requests.length = 0
   const userId = account(`mix${seq}@e.test`)
 
@@ -257,7 +257,7 @@ test("MIXED: $5 credit held, $7.99 paid, webhook lost, reconciliation consumes $
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: true,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const body = (await response.json()) as { orderId?: string; error?: string }
@@ -265,8 +265,8 @@ test("MIXED: $5 credit held, $7.99 paid, webhook lost, reconciliation consumes $
   const orderId = body.orderId as string
   const sessionId = stripe.lastSessionId
 
-  assert.match(stripe.requests[0], /unit_amount%5D=799/, "STRIPE WAS ASKED FOR EXACTLY $7.99")
-  assert.ok(!stripe.requests[0].includes("=1299"))
+  assert.match(stripe.requests[0], /unit_amount%5D=299/, "STRIPE WAS ASKED FOR EXACTLY $2.99")
+  assert.ok(!stripe.requests[0].includes("=799"))
 
   const consumed = () =>
     Number(
@@ -281,7 +281,7 @@ test("MIXED: $5 credit held, $7.99 paid, webhook lost, reconciliation consumes $
   assert.equal(consumed(), 0, "CREDIT IS RESERVED BUT UNCONSUMED")
   assert.equal(giftAvailable(userId), 0, "and held out of the balance")
 
-  stripe.session = paidSession(sessionId, orderId, 799)
+  stripe.session = paidSession(sessionId, orderId, 299)
   age(orderId)
 
   const result = await reconcile()
@@ -291,7 +291,7 @@ test("MIXED: $5 credit held, $7.99 paid, webhook lost, reconciliation consumes $
 
   const rewards = rewardsFor(userId)
   assert.equal(rewards.length, 1)
-  assert.equal(rewards[0].reward_key, "store.realvip-3m")
+  assert.equal(rewards[0].reward_key, "store.realpets-3m")
 
   // The late webhook.
   await stripeWebhook(
@@ -299,7 +299,7 @@ test("MIXED: $5 credit held, $7.99 paid, webhook lost, reconciliation consumes $
       id: `evt_mixlate_${seq}`,
       type: "checkout.session.completed",
       livemode: true,
-      data: { object: { id: sessionId, metadata: { order_id: orderId }, payment_status: "paid", payment_intent: "pi_mixlate", amount_total: 799, currency: "usd" } }
+      data: { object: { id: sessionId, metadata: { order_id: orderId }, payment_status: "paid", payment_intent: "pi_mixlate", amount_total: 299, currency: "usd" } }
     })
   )
   assert.equal(consumed(), 500, "the late webhook consumed nothing additional")
@@ -413,7 +413,7 @@ test("EXPIRED UNPAID: the exact reservation is released, once, and nothing is gr
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: true,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const orderId = ((await response.json()) as { orderId: string }).orderId
@@ -427,7 +427,7 @@ test("EXPIRED UNPAID: the exact reservation is released, once, and nothing is gr
     status: "expired",
     payment_status: "unpaid",
     currency: "usd",
-    amount_total: 799,
+    amount_total: 299,
     livemode: true,
     metadata: { order_id: orderId }
   }
@@ -477,7 +477,7 @@ test("MISMATCH: nothing fulfilled, nothing released, order held for review", asy
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: true,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const orderId = ((await response.json()) as { orderId: string }).orderId
@@ -517,7 +517,7 @@ test("two Workers cannot claim the same order, and a crashed lease recovers", as
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: false,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const orderId = ((await response.json()) as { orderId: string }).orderId
@@ -555,7 +555,7 @@ test("backoff is scheduled, and an exhausted order goes to review rather than re
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: false,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const orderId = ((await response.json()) as { orderId: string }).orderId

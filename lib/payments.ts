@@ -3,7 +3,7 @@ import "server-only"
 import { z } from "zod"
 
 import type { CheckoutLine } from "@/lib/store-server"
-import { isPayPalAllowed, stripeSessionExpiresAt } from "@/lib/checkout-guard"
+import { stripeSessionExpiresAt } from "@/lib/checkout-guard"
 import { isPayPalConfigured, isStripeConfigured } from "@/lib/payment-readiness"
 
 // Re-exported so existing importers (`@/lib/payments`) keep working. The real
@@ -83,7 +83,7 @@ export async function createStripeCheckout(order: CheckoutOrder, lines: Checkout
   const secret = process.env.STRIPE_SECRET_KEY
   const siteUrl = getSiteUrl()
 
-  if (!secret) {
+  if (!secret || !isStripeConfigured()) {
     throw new Error("Stripe is not configured.")
   }
 
@@ -237,11 +237,7 @@ export function getPayPalBaseUrl() {
 }
 
 export async function createPayPalCheckout(order: CheckoutOrder, lines: CheckoutLine[]) {
-  // Hard server-side stop: PayPal is sandbox-only and must be unreachable in
-  // production even if a client posts provider=paypal directly. Throwing here
-  // (rather than deleting the module) keeps sandbox development and historical
-  // PayPal order records intact.
-  if (!isPayPalAllowed()) {
+  if (!isPayPalConfigured()) {
     throw new Error("PayPal checkout is disabled in this environment.")
   }
 

@@ -95,7 +95,7 @@ Object.assign(process.env, {
   ABUSE_SUBJECT_PEPPER: "test-pepper-not-a-secret",
   SUPABASE_URL: "https://project.supabase.co",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-not-a-real-key",
-  STRIPE_SECRET_KEY: "sk_test_not_a_real_key_for_tests",
+  STRIPE_SECRET_KEY: "sk_live_fixture",
   STRIPE_ENVIRONMENT: "live",
   STRIPE_WEBHOOK_SECRET: "whsec_test_secret_for_signing_only",
   NEXT_PUBLIC_SITE_URL: "https://realfiction.live",
@@ -329,7 +329,7 @@ test("gift-card checkout → webhook → issuance → email → claim → store 
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: true,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const storeBody = (await storeResponse.json()) as { completed?: boolean; orderId?: string; error?: string }
@@ -343,27 +343,27 @@ test("gift-card checkout → webhook → issuance → email → claim → store 
      from public.orders where id='${storeBody.orderId}'`
   )[0] as { total_cents: number; store_credit_applied_cents: number; status: string }
 
-  assert.equal(order.total_cents, 1299, "the route resolved $12.99 from the database")
-  assert.equal(order.store_credit_applied_cents, 1299)
+  assert.equal(order.total_cents, 799, "the route resolved $7.99 from the database")
+  assert.equal(order.store_credit_applied_cents, 799)
   assert.equal(order.status, "fulfilled")
 
   // THE NUMBER.
-  assert.equal(giftAvailable(recipientId), 1201, "$25.00 - $12.99 = $12.01")
-  assert.equal(ledger(recipientId), 1201, "and the ledger reconciles to the same cent")
+  assert.equal(giftAvailable(recipientId), 1701, "$25.00 - $7.99 = $17.01")
+  assert.equal(ledger(recipientId), 1701, "and the ledger reconciles to the same cent")
 
   const entitlement = rows(
     DB,
     `select status::text as status,
             (expires_at > now() + interval '85 days' and expires_at < now() + interval '95 days') as three_months
      from public.entitlements
-     where user_id='${recipientId}' and entitlement_key='product:realvip-3m'`
+     where user_id='${recipientId}' and entitlement_key='product:realpets-3m'`
   )[0] as { status: string; three_months: boolean }
   assert.equal(entitlement.status, "active")
   assert.equal(entitlement.three_months, true, "existing three-month stacking, unchanged")
 
   const rewards = rewardsFor(recipientId)
   assert.equal(rewards.length, 1, "exactly one RealCore reward")
-  assert.equal(rewards[0].reward_key, "store.realvip-3m")
+  assert.equal(rewards[0].reward_key, "store.realpets-3m")
   assert.equal(
     Number(sql(DB, `select count(*) from public.reward_queue where reward_key ilike '%gift%'`)),
     0,
@@ -375,7 +375,7 @@ test("gift-card checkout → webhook → issuance → email → claim → store 
 // THE COMPLETE MIXED PATH
 // ===========================================================================
 
-test("$5 gift credit + $7.99 Stripe, consumed only after a signed paid webhook", async () => {
+test("$5 gift credit + $2.99 Stripe, consumed only after a signed paid webhook", async () => {
   stripe.requests.length = 0
   emails.length = 0
 
@@ -425,14 +425,14 @@ test("$5 gift credit + $7.99 Stripe, consumed only after a signed paid webhook",
   await claimRoute(request("https://realfiction.live/api/gift-cards/claim", { secret }))
   assert.equal(giftAvailable(recipientId), 500)
 
-  // Ordinary checkout: $12.99 total, $5.00 credit, $7.99 to Stripe.
+  // Ordinary checkout: $7.99 total, $5.00 credit, $2.99 to Stripe.
   stripe.requests.length = 0
   const storeResponse = await storeCheckout(
     request("https://realfiction.live/api/store/checkout", {
       provider: "stripe",
       checkoutAttemptId: attemptId(),
       applyStoreCredit: true,
-      items: [{ productId: "realvip-3m", quantity: 1 }]
+      items: [{ productId: "realpets-3m", quantity: 1 }]
     })
   )
   const storeBody = (await storeResponse.json()) as { orderId?: string; checkoutUrl?: string; error?: string }
@@ -440,8 +440,8 @@ test("$5 gift credit + $7.99 Stripe, consumed only after a signed paid webhook",
   const orderId = storeBody.orderId as string
 
   assert.equal(stripe.requests.length, 1)
-  assert.match(stripe.requests[0], /unit_amount%5D=799/, "STRIPE IS ASKED FOR EXACTLY $7.99")
-  assert.ok(!stripe.requests[0].includes("=1299"), "never the full $12.99")
+  assert.match(stripe.requests[0], /unit_amount%5D=299/, "STRIPE IS ASKED FOR EXACTLY $2.99")
+  assert.ok(!stripe.requests[0].includes("=799"), "never the full $7.99")
 
   assert.equal(
     Number(
@@ -467,7 +467,7 @@ test("$5 gift credit + $7.99 Stripe, consumed only after a signed paid webhook",
         metadata: { order_id: orderId },
         payment_status: "paid",
         payment_intent: "pi_product",
-        amount_total: 799,
+        amount_total: 299,
         currency: "usd"
       }
     }
@@ -490,8 +490,8 @@ test("$5 gift credit + $7.99 Stripe, consumed only after a signed paid webhook",
   assert.equal(consumed(), 500, "a replayed webhook consumes nothing additional")
 
   const rewards = rewardsFor(recipientId)
-  assert.equal(rewards.length, 1, "exactly one RealVIP reward")
-  assert.equal(rewards[0].reward_key, "store.realvip-3m")
+  assert.equal(rewards.length, 1, "exactly one RealPets reward")
+  assert.equal(rewards[0].reward_key, "store.realpets-3m")
   assert.equal(
     Number(sql(DB, `select count(*) from public.reward_queue where reward_key ilike '%gift%'`)),
     0,

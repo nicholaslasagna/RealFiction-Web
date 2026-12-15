@@ -12,6 +12,14 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import test from "node:test"
+import { projectedExpiry } from "./store/access-view.ts"
+
+test("advertised durations use the actual fixed days across month and leap year boundaries", () => {
+  const start = Date.parse("2028-01-31T23:00:00Z")
+  for (const [months, days] of [[1, 30], [3, 90], [6, 180], [12, 365]] as const) {
+    assert.equal(Date.parse(projectedExpiry(months, start)) - start, days * 86_400_000)
+  }
+})
 
 const repoRoot = path.resolve(import.meta.dirname, "..")
 const read = (relative: string) => readFileSync(path.join(repoRoot, relative), "utf8")
@@ -68,8 +76,12 @@ test("every card renders the one-time-payment disclosure", () => {
   assert.match(catalog, /"Does not automatically renew"/)
 })
 
-test("every card states what the purchase does to existing access", () => {
-  assert.match(productCard, /Adds \{DURATION_LABEL\[selected\.months\]\} to your/)
+test("paused or active items have no purchase controls and sellable cards show actual days", () => {
+  assert.match(productCard, /held \|\| !deliveryPermission/)
+  assert.match(productCard, /Already active/)
+  assert.match(productCard, /Sales paused/)
+  assert.match(productCard, /TERM_DAYS\[selected\.months\]/)
+  assert.doesNotMatch(productCard, /would extend|Adds .* to your/)
 })
 
 test("the projected expiration is shown, derived from the server's expiry", () => {
@@ -136,7 +148,7 @@ test("the Fair Play Promise names what is never sold, including auto-renewal", (
 
 test("Lobby Flight is scoped to lobbies everywhere it is described", () => {
   assert.match(catalog, /does not apply to survival, Factions, PvP, BedWars/)
-  assert.match(productCard, /never survival, Factions, PvP, or BedWars/)
+  assert.match(productCard, /Available in the lobby only/)
 })
 
 // -- Accessibility ------------------------------------------------------------

@@ -39,6 +39,7 @@ import {
   resolveCheckoutLines
 } from "@/lib/store-server"
 import { isGiftCardCryptoConfigured } from "@/lib/gift-card/crypto"
+import { isStripeConfigured } from "@/lib/payment-readiness"
 import {
   GIFT_CARD_UNAVAILABLE,
   evaluateGiftCardAvailability,
@@ -71,6 +72,7 @@ export async function POST(request: Request) {
 
   // ---- Gate first. Nothing below runs if gift cards are not fully ready. ----
   const availability = evaluateGiftCardAvailability(process.env, {
+    stripeConfigured: isStripeConfigured(process.env, request.url),
     cryptoConfigured: isGiftCardCryptoConfigured(process.env)
   })
 

@@ -5,6 +5,10 @@
 // covers. All integer cents; credit can never exceed the balance or the
 // subtotal, and `dueCents` is never negative.
 
+// Mixed payments must leave a valid USD charge. A fully covered order
+// bypasses Stripe and can spend the exact subtotal.
+export const STRIPE_USD_MINIMUM_CENTS = 50
+
 export type CreditApplication = {
   creditCents: number
   dueCents: number
@@ -22,6 +26,8 @@ export function computeCreditApplication(
     return { creditCents: 0, dueCents: subtotal }
   }
 
-  const creditCents = Math.min(available, subtotal)
+  const creditCents = available >= subtotal
+    ? subtotal
+    : Math.min(available, Math.max(0, subtotal - STRIPE_USD_MINIMUM_CENTS))
   return { creditCents, dueCents: subtotal - creditCents }
 }

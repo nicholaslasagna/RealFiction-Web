@@ -1,22 +1,5 @@
-// What a signed-in customer is told about the access they hold, and what a
-// purchase would do to it.
-//
-// Every date here originates on the server, from `entitlements.expires_at`.
-// Nothing is inferred from a product's duration, because the two can legitimately
-// disagree: a customer who bought three months twice has six months of access on
-// a card that says "3 months".
-//
-// The projection is the single most useful thing the store can tell someone:
-// "adding 3 months would extend access through December 18, 2026" answers the
-// question they actually have. It mirrors the server's stacking rule exactly —
-//
-//     new_expiration = max(current_expiration, now) + purchased_duration
-//
-// — so the number shown before checkout is the number the database will produce.
-// If those ever diverge, the projection is wrong and the fix belongs here, not in
-// a nudge to the customer.
-//
-// Pure: no `server-only`, no I/O, so both the storefront and the tests use it.
+// Display existing access using authoritative dates from the server.
+export const TERM_DAYS = { 1: 30, 3: 90, 6: 180, 12: 365 } as const
 
 export type EntitlementView = {
   /** Catalog product id, i.e. the slug without the `product:` prefix. */
@@ -145,54 +128,14 @@ export function accessStateFor(
     : { kind: "expired", label: `Expired ${formatted}`, expiredAt: expiry }
 }
 
-/**
- * Where access would run to if this duration were purchased now.
- *
- * Deliberately calendar-month arithmetic rather than fixed 30-day blocks: a
- * customer reading "3 months" from August 18 expects November 18. The database
- * grants in days, so the two can differ by a day or two across month lengths —
- * the copy says "through" rather than naming a guaranteed instant, and the
- * account page always shows the authoritative date after fulfilment.
- */
-export function projectedExpiry(
-  currentExpiresAt: string | null,
-  months: number,
-  now: number = Date.now()
-): string | null {
-  const base = currentExpiresAt ? Date.parse(currentExpiresAt) : Number.NaN
-  // max(current, now) — buying early never throws away time already paid for,
-  // and buying after a lapse starts from today rather than back-dating.
-  const start = new Date(Number.isNaN(base) || base < now ? now : base)
-  const projected = new Date(start.getTime())
-  const day = projected.getDate()
-  projected.setMonth(projected.getMonth() + months)
-  // setMonth overflows a short month (Jan 31 + 1 => Mar 3). Clamp to the last
-  // day of the intended month instead.
-  if (projected.getDate() !== day) {
-    projected.setDate(0)
-  }
-  return projected.toISOString()
+/** Estimate from checkout time. The actual term starts at fulfillment. */
+export function projectedExpiry(months: keyof typeof TERM_DAYS, now: number = Date.now()): string {
+  return new Date(now + TERM_DAYS[months] * 86_400_000).toISOString()
 }
 
-/** "Adding 3 months would extend access through December 18, 2026." */
-export function projectionSentence(
-  currentExpiresAt: string | null,
-  months: number,
-  durationLabel: string,
-  now: number = Date.now()
-): string | null {
-  const projected = projectedExpiry(currentExpiresAt, months, now)
-  if (!projected) {
-    return null
-  }
-  const formatted = formatAccessDate(projected)
-  if (!formatted) {
-    return null
-  }
-  const active = currentExpiresAt ? Date.parse(currentExpiresAt) > now : false
-  return active
-    ? `Adding ${durationLabel} would extend access through ${formatted}.`
-    : `Adding ${durationLabel} would give you access through ${formatted}.`
+export function projectionSentence(months: keyof typeof TERM_DAYS, now: number = Date.now()): string | null {
+  const formatted = formatAccessDate(projectedExpiry(months, now))
+  return formatted ? `Estimated expiration if purchased today is ${formatted}.` : null
 }
 
 /** Customer-facing wording for checkout refusals. No reason codes, no internals. */

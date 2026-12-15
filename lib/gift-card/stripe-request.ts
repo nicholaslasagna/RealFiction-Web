@@ -20,7 +20,7 @@
 import "server-only"
 
 import { stripeSessionExpiresAt } from "@/lib/checkout-guard"
-import { STRIPE_API_VERSION } from "@/lib/payments"
+import { isStripeConfigured, STRIPE_API_VERSION } from "@/lib/payments"
 
 export type GiftCardStripeOrder = {
   orderId: string
@@ -94,7 +94,7 @@ export async function createGiftCardCheckoutSession(
   siteUrl: string
 ): Promise<{ checkoutUrl: string | null; providerSessionId: string | null; sessionExpiresAt: string | null }> {
   const secret = process.env.STRIPE_SECRET_KEY
-  if (!secret) {
+  if (!secret || !isStripeConfigured()) {
     throw new Error("Stripe is not configured.")
   }
 

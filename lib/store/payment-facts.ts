@@ -57,9 +57,6 @@ export type FactsVerdict = { ok: true } | { ok: false; reason: string }
 /** Order states a fulfilment may still act on. Anything else is terminal. */
 const FULFILLABLE_STATUSES = new Set(["pending", "paid"])
 
-/** Stripe payment states that mean the money is ours. */
-const SETTLED_PAYMENT_STATUSES = new Set(["paid", "no_payment_required"])
-
 /**
  * The single gate in front of fulfilment.
  *
@@ -77,11 +74,14 @@ export function verifyPaymentFacts(
     return { ok: false, reason: "order_binding_mismatch" }
   }
 
-  // A session id we never stored cannot speak for this order. When the caller
-  // has no session (a store-credit-only order never creates one) this is skipped
-  // — there is nothing to bind against.
-  if (expected.sessionId && facts.sessionId && facts.sessionId !== expected.sessionId) {
+  // Both Stripe paths must identify the same saved session. Credit-only
+  // purchases have their own transaction and never enter this function.
+  if (!expected.sessionId || !facts.sessionId || facts.sessionId !== expected.sessionId) {
     return { ok: false, reason: "session_binding_mismatch" }
+  }
+
+  if (!facts.paymentIntentId?.startsWith("pi_")) {
+    return { ok: false, reason: "payment_intent_missing" }
   }
 
   if (facts.liveMode !== expected.liveMode) {
@@ -92,7 +92,7 @@ export function verifyPaymentFacts(
     return { ok: false, reason: "currency_mismatch" }
   }
 
-  if (!Number.isInteger(facts.amountPaidCents) || facts.amountPaidCents < 0) {
+  if (!Number.isInteger(facts.amountPaidCents) || facts.amountPaidCents <= 0) {
     return { ok: false, reason: "amount_not_representable" }
   }
 
@@ -102,7 +102,7 @@ export function verifyPaymentFacts(
     return { ok: false, reason: "amount_mismatch" }
   }
 
-  if (!SETTLED_PAYMENT_STATUSES.has(facts.paymentStatus)) {
+  if (facts.paymentStatus !== "paid") {
     return { ok: false, reason: "payment_not_settled" }
   }
 
@@ -182,5 +182,8 @@ export function sessionToFacts(
 
 /** The order this session claims to belong to, from Stripe's own copy. */
 export function sessionBoundOrderId(session: SessionShape): string | null {
-  return session.metadata?.order_id ?? session.client_reference_id ?? null
+  const id = session.metadata?.order_id
+  const ref = session.client_reference_id
+  if (id && ref && id !== ref) return null
+  return id ?? ref ?? null
 }

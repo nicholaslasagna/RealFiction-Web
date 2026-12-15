@@ -16,6 +16,7 @@ import type { User } from "@supabase/supabase-js"
 import type { CheckoutInput } from "@/lib/payments"
 import type { OrderExpectation } from "@/lib/store/payment-facts"
 import { sanitizeReceiptUrl } from "@/lib/email/queue"
+import { resolveDeliveryTarget } from "@/lib/store-delivery"
 import { getSupabaseServiceRoleClient } from "@/lib/supabase/service-role"
 
 const SAFE_PRODUCT_CATEGORIES = new Set([
@@ -132,41 +133,25 @@ export async function ensureProfileForUser(user: User) {
   }
 }
 
-/**
- * Looks up the buyer's verified Minecraft link (service-role, scoped to the
- * user) so a normal checkout can deliver to their linked account without making
- * them retype their username. Returns null when no verified link exists.
- */
+/** The storefront and checkout require the same unambiguous verified account. */
 export async function getVerifiedMinecraftLink(userId: string) {
   const supabase = getSupabaseServiceRoleClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("minecraft_account_links")
-    .select("minecraft_username, minecraft_uuid")
+    .select("minecraft_username, minecraft_uuid, platform")
     .eq("user_id", userId)
     .eq("status", "verified")
-    .order("verified_at", { ascending: false })
-    .limit(1)
-    .maybeSingle()
+    // A failed relink can leave two verified rows. Never guess which to charge for.
+    .limit(2)
 
-  if (!data || !data.minecraft_username) {
-    return null
-  }
-
-  return {
-    username: data.minecraft_username as string,
-    uuid: (data.minecraft_uuid as string | null) ?? null
-  }
+  if (error) throw new Error("Minecraft account verification unavailable.")
+  return resolveDeliveryTarget(data)
 }
 
 export type OrderDelivery = {
-  // Purchaser's linked Minecraft username — the delivery target for a normal
-  // purchase, and the purchaser-of-record for a gift. The checkout route rejects
-  // non-gift orders that reach here without one.
+  // Verified personal delivery for merchandise. Email gift cards have neither.
   minecraftUsername: string | null
-  // Buyer UUID for direct delivery on normal purchases; null for gifts so the
-  // reward resolves the recipient by username instead of the buyer's UUID.
   minecraftUuid: string | null
-  // Gift recipient username (gift orders only); fulfillment delivers here.
   giftRecipient: string | null
   isGift: boolean
   source: string
@@ -232,6 +217,10 @@ export async function createPendingOrder(
     .select("id")
     .single()
 
+  if (orderError?.code === "P0001" &&
+      (orderError.message === "store_access_overlap" || orderError.message === "store_delivery_identity")) {
+    throw new Error(orderError.message)
+  }
   if (orderError || !order) {
     throw new Error("Could not create pending order.")
   }
@@ -410,7 +399,7 @@ export async function releaseStoreCredit(orderId: string): Promise<void> {
   const supabase = getSupabaseServiceRoleClient()
   const { error } = await supabase.rpc("release_store_credit_for_order", { p_order_id: orderId })
   if (error) {
-    console.error("release_store_credit_error", error.message ?? "unknown")
+    throw new Error("Could not release reserved store credit.")
   }
 }
 
@@ -426,12 +415,16 @@ export async function completeStoreCreditOnlyOrder(orderId: string, userId: stri
 
 export async function findOrderIdByPaymentId(provider: "stripe" | "paypal", paymentId: string) {
   const supabase = getSupabaseServiceRoleClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("orders")
     .select("id")
     .eq("provider", provider)
     .eq("provider_payment_id", paymentId)
     .maybeSingle()
+
+  if (error) {
+    throw new Error("Could not look up the order by payment.")
+  }
 
   return (data?.id as string | undefined) ?? null
 }
@@ -469,14 +462,17 @@ export async function persistWebhookEvent(provider: "stripe" | "paypal", provide
     // one persisted by a prior attempt that failed before fulfillment, so the
     // provider's retry can safely re-drive the idempotent fulfillment instead
     // of being silently dropped as a duplicate.
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from("webhook_events")
       .select("processed_at")
       .eq("provider", provider)
       .eq("provider_event_id", providerEventId)
       .maybeSingle()
 
-    return { duplicate: true, alreadyProcessed: Boolean(existing?.processed_at) }
+    if (lookupError || !existing) {
+      throw new Error("Could not verify webhook processing status.")
+    }
+    return { duplicate: true, alreadyProcessed: Boolean(existing.processed_at) }
   }
 
   throw new Error("Could not persist webhook event.")
@@ -484,11 +480,14 @@ export async function persistWebhookEvent(provider: "stripe" | "paypal", provide
 
 export async function markWebhookEventProcessed(provider: "stripe" | "paypal", providerEventId: string) {
   const supabase = getSupabaseServiceRoleClient()
-  await supabase
+  const { error, count } = await supabase
     .from("webhook_events")
-    .update({ processed_at: new Date().toISOString() })
+    .update({ processed_at: new Date().toISOString() }, { count: "exact" })
     .eq("provider", provider)
     .eq("provider_event_id", providerEventId)
+  if (error || count === 0) {
+    throw new Error("Could not mark the webhook event processed.")
+  }
 }
 
 // -- Checkout attempt idempotency + rate limiting ----------------------------
@@ -666,17 +665,23 @@ export type OrderPaymentContext = {
  */
 export async function getOrderPaymentContext(orderId: string): Promise<OrderPaymentContext | null> {
   const supabase = getSupabaseServiceRoleClient()
-  const { data: order } = await supabase
+  const { data: order, error: orderError } = await supabase
     .from("orders")
     .select("id, status, payment_due_cents, total_cents, currency")
     .eq("id", orderId)
     .maybeSingle()
 
+  if (orderError) {
+    throw new Error("Could not read refund payment details.")
+  }
   if (!order) {
     return null
   }
 
-  const { data: items } = await supabase.from("order_items").select("id, total_cents").eq("order_id", orderId)
+  const { data: items, error: itemError } = await supabase.from("order_items").select("id, total_cents").eq("order_id", orderId)
+  if (itemError) {
+    throw new Error("Could not read refund order items.")
+  }
 
   const due = Number(order.payment_due_cents ?? order.total_cents)
 
@@ -700,12 +705,15 @@ export async function getOrderPaymentContext(orderId: string): Promise<OrderPaym
  */
 export async function getOrderExpectation(orderId: string): Promise<OrderExpectation | null> {
   const supabase = getSupabaseServiceRoleClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("orders")
     .select("id,status,payment_due_cents,total_cents,currency,provider_session_id")
     .eq("id", orderId)
     .maybeSingle()
 
+  if (error) {
+    throw new Error("Could not read the expected payment.")
+  }
   if (!data) {
     return null
   }
@@ -745,7 +753,7 @@ export async function recordPaymentReview(input: {
     p_provider: "stripe"
   })
   if (error) {
-    console.error("record_payment_review_error", error.message ?? "unknown")
+    throw new Error("Could not record the payment review.")
   }
 }
 
@@ -780,13 +788,13 @@ export async function claimPaymentRevocation(input: {
 /** Cancels an unpaid pending order (payment failed / session expired). */
 export async function markOrderUnpaidClosed(orderId: string, reason: string): Promise<boolean> {
   const supabase = getSupabaseServiceRoleClient()
-  const { data, error } = await supabase.rpc("mark_order_unpaid_closed", {
+  const { data, error } = await supabase.rpc("cancel_reconciled_unpaid_order", {
     p_order_id: orderId,
     p_reason: reason
   })
-  if (error) {
-    console.error("mark_order_unpaid_closed_error", error.message ?? "unknown")
-    return false
+  const result = Array.isArray(data) ? data[0] : data
+  if (error || typeof result?.cancelled !== "boolean") {
+    throw new Error("Could not close the unpaid order.")
   }
-  return data === true
+  return result.cancelled
 }
