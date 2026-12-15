@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { isMinecraftLinkIdentity } from "@/lib/minecraft-link-identity"
 import { createVerificationCode, safeJsonError, sha256Hex } from "@/lib/security"
 import { checkSameOrigin } from "@/lib/auth/same-origin"
 import { getAuthenticatedUser } from "@/lib/supabase/server"
@@ -7,9 +8,9 @@ import { getSupabaseServiceRoleClient } from "@/lib/supabase/service-role"
 import { ensureProfileForUser } from "@/lib/store-server"
 
 const startLinkSchema = z.object({
-  minecraftUsername: z.string().trim().min(3).max(16).regex(/^[A-Za-z0-9_]+$/),
+  minecraftUsername: z.string().trim().max(17),
   platform: z.enum(["java", "bedrock"]).default("java")
-})
+}).refine(isMinecraftLinkIdentity, { path: ["minecraftUsername"] })
 
 export async function POST(request: Request) {
   // Same-origin boundary for a browser-session mutation. SameSite=Lax

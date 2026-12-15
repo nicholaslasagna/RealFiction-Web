@@ -13,6 +13,12 @@ package com.realfiction.realcore.menu;
  * </ul>
  */
 public record MenuAction(Type type, String value) {
+  /** Resolve only the legacy parkour shortcut. Other custom menu actions are untouched. */
+  static String parkourCommand(boolean legacyAvailable, boolean realParkourAvailable) {
+    if (legacyAvailable) return "ajparkour start";
+    return realParkourAvailable ? "realparkour menu" : "";
+  }
+
   public enum Type {
     CLOSE_INVENTORY,
     MESSAGE,

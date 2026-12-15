@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { isBedrockServerName } from "@/lib/minecraft-link-identity"
 import { readBoundedRequestText } from "@/lib/bounded-request-text"
 
 import {
@@ -18,7 +19,7 @@ const MAX_VOTE_BODY_BYTES = 16 * 1024
 
 const voteWebhookSchema = z.object({
   site: z.string().trim().min(2).max(80),
-  minecraftUsername: z.string().trim().min(3).max(16).regex(/^[A-Za-z0-9_]+$/),
+  minecraftUsername: z.string().trim().max(17).refine(isBedrockServerName),
   voteToken: z.string().trim().min(8).max(240),
   votedAt: z.string().datetime().optional(),
   address: z.string().trim().min(1).max(120).optional()
@@ -40,9 +41,24 @@ const voteSiteAliases: Record<string, string> = {
   mcsl: "mcsl"
 }
 
-function monthKey(date: Date) {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`
-}
+// Accept only receipts from a committed transaction. Parsing also strips
+// unrelated fields before sending the response back to the vote provider.
+const receipt = z.object({
+  accepted: z.literal(true),
+  voteId: z.string().uuid(),
+  rewardQueued: z.literal(true)
+})
+const voteResult = z.union([
+  receipt.extend({ duplicate: z.literal(true) }),
+  receipt.extend({
+    streak: z.object({
+      current: z.number().int().positive(),
+      longest: z.number().int().positive(),
+      monthly: z.number().int().positive()
+    }),
+    milestoneQueued: z.boolean()
+  })
+])
 
 function voteSiteLookupKey(site: string) {
   return site.toLowerCase().replace(/[^a-z0-9]/g, "")
@@ -133,7 +149,7 @@ export async function POST(request: Request) {
 
     const { data: siteBySlug, error: siteBySlugError } = await supabase
       .from("vote_sites")
-      .select("id, slug, name, reward_key, active")
+      .select("id, slug")
       .eq("slug", parsed.data.site)
       .eq("active", true)
       .maybeSingle()
@@ -146,7 +162,7 @@ export async function POST(request: Request) {
       ? { data: null, error: null }
       : await supabase
           .from("vote_sites")
-          .select("id, slug, name, reward_key, active")
+          .select("id, slug")
           .eq("name", parsed.data.site)
           .eq("active", true)
           .maybeSingle()
@@ -160,7 +176,7 @@ export async function POST(request: Request) {
       ? { data: null, error: null }
       : await supabase
           .from("vote_sites")
-          .select("id, slug, name, reward_key, active")
+          .select("id, slug")
           .eq("slug", aliasSlug)
           .eq("active", true)
           .maybeSingle()
@@ -175,148 +191,43 @@ export async function POST(request: Request) {
       return Response.json({ error: "Unknown vote site." }, { status: 404 })
     }
 
-    const { data: link } = await supabase
-      .from("minecraft_account_links")
-      .select("user_id, minecraft_uuid, minecraft_username")
-      .eq("status", "verified")
-      .ilike("minecraft_username", parsed.data.minecraftUsername)
-      .maybeSingle()
-
-    const { data: vote, error: voteError } = await supabase
-      .from("votes")
-      .insert({
-        site_id: site.id,
-        user_id: link?.user_id ?? null,
-        minecraft_uuid: link?.minecraft_uuid ?? null,
-        minecraft_username: parsed.data.minecraftUsername,
-        provider_event_id: parsed.data.voteToken,
-        ip_hash: ipHash,
-        idempotency_key: idempotencyKey,
-        voted_at: votedAt.toISOString()
-      })
-      .select("id")
-      .single()
-
-    if (voteError?.code === "23505") {
-      return Response.json({ accepted: true, duplicate: true })
-    }
-
-    if (voteError || !vote) {
-      throw new Error("Could not persist vote.")
-    }
-
-    console.info("vote_stored", {
-      voteId: vote.id,
-      site: site.slug,
-      minecraftUsername: parsed.data.minecraftUsername,
-      linked: Boolean(link?.user_id)
-    })
-
-    const key = monthKey(votedAt)
-    const username = link?.minecraft_username ?? parsed.data.minecraftUsername
-
-    const { data: streakRows } = await supabase.rpc("apply_vote_streak", {
-      p_user_id: link?.user_id ?? null,
-      p_minecraft_uuid: link?.minecraft_uuid ?? null,
-      p_minecraft_username: username,
-      p_month_key: key,
+    // Never fall back to separate writes if the migration has not been
+    // applied. The bridge can retry the same event without a second grant.
+    const { data, error } = await supabase.rpc("record_vote_with_rewards", {
+      p_site_id: site.id,
+      p_minecraft_username: parsed.data.minecraftUsername,
+      p_provider_event_id: parsed.data.voteToken,
+      p_idempotency_key: idempotencyKey,
+      p_ip_hash: ipHash,
       p_voted_at: votedAt.toISOString()
     })
 
-    const streak = Array.isArray(streakRows) ? streakRows[0] : streakRows
-    const monthlyVotes = Number(streak?.monthly_votes ?? 0)
-
-    const rewardKey = site.reward_key as string
-    const { data: rewardQueue } = await supabase
-      .from("reward_queue")
-      .insert({
-        user_id: link?.user_id ?? null,
-        minecraft_uuid: link?.minecraft_uuid ?? null,
-        minecraft_username: username,
-        source: "vote",
-        source_id: vote.id,
-        reward_key: rewardKey,
-        payload: {
-          vote_id: vote.id,
-          vote_site: site.slug,
-          safe_reward: true
-        },
-        idempotency_key: `vote:${vote.id}`,
-        status: "pending"
-      })
-      .select("id")
-      .single()
-
-    if (rewardQueue?.id) {
-      await supabase.from("vote_rewards").insert({
-        vote_id: vote.id,
-        reward_queue_id: rewardQueue.id,
-        reward_key: rewardKey
-      })
-    }
-
-    console.info("vote_reward_queued", {
-      voteId: vote.id,
-      rewardQueueId: rewardQueue?.id ?? null,
-      rewardKey,
-      minecraftUsername: username
-    })
-
-    // Cumulative monthly-vote milestones. Each successful vote increments the
-    // counter by one, so an exact match fires a milestone once; the idempotency
-    // key is a backstop against any reprocessing.
-    const milestone = [5, 15, 30, 75].find((threshold) => threshold === monthlyVotes)
-    let milestoneQueued = false
-
-    if (milestone) {
-      const { data: milestoneRow } = await supabase
-        .from("reward_queue")
-        .insert({
-          user_id: link?.user_id ?? null,
-          minecraft_uuid: link?.minecraft_uuid ?? null,
-          minecraft_username: username,
-          source: "vote",
-          source_id: vote.id,
-          reward_key: `vote.milestone.${milestone}`,
-          payload: {
-            vote_id: vote.id,
-            vote_site: site.slug,
-            milestone,
-            monthly_votes: monthlyVotes,
-            safe_reward: true
-          },
-          idempotency_key: `vote_milestone:${username.toLowerCase()}:${key}:${milestone}`,
-          status: "pending"
-        })
-        .select("id")
-        .maybeSingle()
-
-      milestoneQueued = Boolean(milestoneRow?.id)
-
-      if (milestoneQueued) {
-        console.info("vote_milestone_queued", {
-          voteId: vote.id,
-          rewardQueueId: milestoneRow?.id ?? null,
-          milestone,
-          monthlyVotes,
-          minecraftUsername: username
-        })
+    if (error) {
+      // Never log the provider token, address or Postgres error details.
+      console.error("vote_transaction_failed", { site: site.slug, code: error.code })
+      if (error.code === "RF001") {
+        return safeJsonError("Vote target requires an unambiguous linked account.", 422)
       }
+      if (error.code === "RF002") {
+        return safeJsonError("Existing vote requires review.", 409)
+      }
+      return safeJsonError("Vote could not be processed.", 503)
     }
 
-    return Response.json({
-      accepted: true,
-      voteId: vote.id,
-      rewardQueued: Boolean(rewardQueue?.id),
-      streak: {
-        current: Number(streak?.current_streak ?? 0),
-        longest: Number(streak?.longest_streak ?? 0),
-        monthly: monthlyVotes
-      },
-      milestoneQueued
+    const result = voteResult.safeParse(data)
+    if (!result.success) {
+      throw new Error("Invalid vote receipt.")
+    }
+
+    console.info("vote_committed", {
+      site: site.slug,
+      voteId: result.data.voteId,
+      duplicate: "duplicate" in result.data,
+      milestoneQueued: "milestoneQueued" in result.data && result.data.milestoneQueued
     })
-  } catch (error) {
-    console.error("vote_webhook_error", error)
+    return Response.json(result.data)
+  } catch {
+    console.error("vote_webhook_error")
     return safeJsonError("Vote could not be processed.", 500)
   }
 }

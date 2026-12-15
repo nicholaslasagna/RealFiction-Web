@@ -1,6 +1,8 @@
 import { z } from "zod"
 
 import { pluginEconomyCategorySchema } from "@/lib/economy-categories"
+import { confirmedParkourIndices } from "@/lib/parkour-receipts"
+import { getSupabaseServiceRoleClient } from "@/lib/supabase/service-role"
 import { parsePluginJson, requirePluginAuth } from "@/lib/plugin-auth"
 import { describeError, safeJsonError } from "@/lib/security"
 import { callServiceRoleRpc } from "@/lib/supabase/service-role-rest"
@@ -10,7 +12,9 @@ const MISSING_SCHEMA_CODES = new Set(["42883", "42P01", "42704"])
 const CURRENCY_PATTERN = /^[a-z0-9_.-]{2,80}$/i
 const ID_PATTERN = /^[A-Za-z0-9_.:\-/]{2,180}$/
 const MINECRAFT_ID_PATTERN = /^[A-Za-z0-9_.:-]{8,48}$/
-const USERNAME_PATTERN = /^[A-Za-z0-9_]{1,32}$/
+// A dot-prefixed Floodgate username in an unrelated Vault transaction must
+// not reject an entire mixed batch. UUID remains the account identifier.
+const USERNAME_PATTERN = /^(?:[A-Za-z0-9_]{1,32}|\.[A-Za-z0-9_]{1,31})$/
 
 const transactionSchema = z.object({
   minecraftUuid: z.string().trim().regex(MINECRAFT_ID_PATTERN, "minecraftUuid shape"),
@@ -88,6 +92,26 @@ export async function POST(request: Request) {
 
     const summary = Array.isArray(data) ? data[0] : data
 
+    // Read back committed awards only for parkour. An unavailable receipt must
+    // not turn an already committed mixed batch into an HTTP failure.
+    let receipts: number[] = []
+    if (summary?.batch_id === parsed.data.batchId && summary.submitted_count === parsed.data.transactions.length) {
+      try {
+        receipts = await confirmedParkourIndices(parsed.data, async (keys) => {
+          const result = await getSupabaseServiceRoleClient()
+            .from("economy_ledger")
+            .select("currency_key,source_server_id,source,category,external_ref_type,external_ref_id,reason,minecraft_uuid,amount_minor,idempotency_key")
+            .eq("currency_key", parsed.data.currencyKey)
+            .eq("source_server_id", parsed.data.serverId)
+            .in("idempotency_key", keys)
+          if (result.error) throw result.error
+          return result.data ?? []
+        })
+      } catch {
+        console.error("plugin_economy_parkour_receipt_unavailable", { batchId: parsed.data.batchId })
+      }
+    }
+
     return Response.json({
       ok: true,
       currencyKey: parsed.data.currencyKey,
@@ -96,6 +120,7 @@ export async function POST(request: Request) {
       applied: Number(summary?.applied_count ?? 0),
       duplicates: Number(summary?.duplicate_count ?? 0),
       duplicateBatch: Boolean(summary?.duplicate_batch),
+      confirmedParkourIndices: receipts,
       scale: 100
     })
   } catch (error) {

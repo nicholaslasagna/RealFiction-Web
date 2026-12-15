@@ -9,6 +9,7 @@ folia-supported: true
 author: RealFiction
 description: RealFiction account linking, reward delivery, and lobby.
 softdepend:
+  - floodgate
   - LuckPerms
   - PlaceholderAPI
   - EconomyShopGUI

@@ -9,4 +9,6 @@ public final class EconomyTransactionsResponse {
   public int duplicates;
   public boolean duplicateBatch;
   public int scale;
+  // Zero-based positions of positively verified ledger writes. Absent on older websites.
+  public java.util.List<Integer> confirmedParkourIndices;
 }

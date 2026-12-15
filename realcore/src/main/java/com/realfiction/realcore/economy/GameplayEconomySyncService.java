@@ -84,6 +84,8 @@ public final class GameplayEconomySyncService {
   }
 
   private void onFlushWindowTick() {
+    // Without this reset the per-window producer cap becomes a lifetime cap.
+    genericProducer.resetFlushWindow();
     int events = captureService.drainFlushWindowCount();
     if (config.economy().gameplaySync().dryRun() && events > 0) {
       buffer.recordDryRunFlushWindow(events);

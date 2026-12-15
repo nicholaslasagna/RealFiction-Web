@@ -89,8 +89,25 @@ Use `serverGroup` to control which rewards a server may claim. The website curre
 
 ## Account Linking Test
 
+For mixed Java and Bedrock lobbies, install [Floodgate](https://geysermc.org/wiki/floodgate/api/)
+on the backend running RealCore. With Velocity, enable Floodgate data forwarding
+and use the same Floodgate key on the proxy and backend. Keep the key private.
+The plugin checks each connected UUID via Floodgate. Without a local Floodgate
+installation, `linking.platform` selects the single edition for that backend
+(`java` by default, or `bedrock`). A disabled or incompatible Floodgate installation
+pauses new links until detection works again.
+
+After verifying backend detection, build the website with
+`NEXT_PUBLIC_BEDROCK_LINKING_ENABLED=true` to expose the edition selector.
+The default keeps the Java form available while the backend is being upgraded.
+Check both editions on staging before enabling the selector in production.
+
 1. Sign in on the RealFiction website.
-2. Start Minecraft linking from the account page.
+2. On the account page, choose your edition and enter the exact server username.
+   Preserve capitalization and any prefix or underscores, such as `.Alex_42`.
+   A linked Floodgate player should enter the name the server actually uses.
+   Bedrock names support 1–16 letters, digits or underscores with an optional
+   single `.`, `*`, `!`, `+` or `-` prefix. Java names keep the 3–16 character rule.
 3. Copy the generated command.
 4. In game, run:
 
@@ -103,6 +120,8 @@ Expected:
 - Player sees a friendly success message.
 - Website account shows the Minecraft name as linked.
 - Invalid or expired codes show a friendly failure message.
+- Repeat from Java and Bedrock on the same lobby. Check that a code for the wrong
+  edition or a different name fails, even when names differ only by a prefix.
 
 ## Reward Test
 
@@ -166,21 +185,39 @@ It also shows which scheduler mode RealCore detected: `Paper/Purpur` or `Folia`.
 /rf economy gameplay-credit <player> <amountMinor> <source> <reason> [eventId]
 ```
 
-Console-first bridge so trusted plugins (RealParkour milestone rewards) can
-award gameplay money through the canonical gameplay sync ledger — never a
-direct Vault/DB write. Player senders need `realcore.economy.gameplay_credit`
-(default false). The credit flows through the generic gameplay producer as
-`gameplay_earn`, so every policy applies: `economy.gameplaySync` + `generic`
-enablement, dry-run, the Anarchy block, `backendAllowlist`,
-`generic.allowedSources`, `maxCreditMinorPerTx`, and duplicate rejection.
-The player must be online; `source`/`reason` must be safe tokens (e.g.
-`lobby_parkour`, `parkour_completion_10`). Without an explicit `eventId` the
-command is not idempotent — callers own dedup (RealParkour persists milestone
-keys); pass a deterministic `eventId` to get producer-side duplicate
-rejection. Lobby1 needs `economy.gameplaySync` enabled with `lobby-1`
-allowlisted, `categories.gameplayEarn: true`, and `generic.enabled: true`
-with `allowedSources: [lobby_parkour]` and `allowGameplayEarn: true`; keep
-`dryRun: true` until the dry-run staging test passes.
+The console command queues a gameplay credit for an online player. Player
+senders need `realcore.economy.gameplay_credit` (default false). Use safe
+source and reason tokens, and a stable event ID for any retry. Omitting
+the ID creates a new event on every invocation. Command acceptance alone
+cannot establish that the ledger posted the credit.
+
+### RealParkour receipts
+
+Deploy the website first, RealCore second, and RealParkour last. The plugin
+calls `parkourBackendId()` and `creditParkour(UUID, String, long, String,
+String, String)` using the player's UUID and display name, amount in minor
+units, reason, event ID and original backend ID. The source is fixed to
+`lobby_parkour` and the currency to `realfiction_main`. A Bedrock name with
+a dot prefix may be omitted from the wire payload. UUID remains authoritative.
+
+The existing generic producer, policy checks, buffered writer and ledger
+remain in use. Before a staging trial check the following on Lobby1.
+
+- `modules.economy`, `economy.enabled`, `economy.gameplaySync.enabled`
+  and `economy.gameplaySync.generic.enabled` are required.
+- Check the backend allowlist, `categories.gameplayEarn`,
+  `generic.allowedSources`, `generic.allowGameplayEarn`, transaction caps
+  and database policy. Anarchy remains excluded.
+- Keep both dry-run switches on for simulation. A simulation must leave
+  the award unconfirmed. Use a separate staging event for a live-write trial.
+
+The website returns `confirmedParkourIndices` for matching rows in
+`economy_ledger`. A duplicate counts only after the same checks. Missing
+receipts, rejected writes, simulation, shutdown or a 120-second timeout
+return false. A timeout can occur after a commit. Inspect the ledger and
+retry only the original intent on its original backend, preserving the
+event ID and amount. The local deduplication cache may temporarily reject
+a repeat (default five minutes). Never substitute a fresh ID for a retry.
 
 ## Command Rewards
 

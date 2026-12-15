@@ -307,6 +307,9 @@ proxy:
     RealAnarchy: "Anarchy"
 
 linking:
+  # Fallback for a single-edition server without Floodgate (java or bedrock).
+  # On mixed servers RealCore asks the local Floodgate API for each player.
+  # Enter the exact server username, including any Floodgate prefix, on the website.
   platform: "java"
 
 rewards:

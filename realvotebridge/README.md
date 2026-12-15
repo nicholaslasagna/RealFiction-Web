@@ -16,6 +16,20 @@ It does not reward players directly. Rewards stay in the normal RealFiction path
 Vote site -> Velocity NuVotifier -> RealVoteBridge -> RealFiction website -> reward queue -> RealCore -> in-game delivery
 ```
 
+## Delivery and retries
+
+Deploy the `20261215000356_atomic_vote_rewards.sql` migration before the website
+handler, then update the bridge. The website records each vote, advances its
+streak and queues its rewards in one transaction.
+
+On transient I/O failures or HTTP 408, 500, 502, 503 or 504, the bridge retries
+after 1 second and then 3 seconds. It reuses the original event and vote token
+and signs each request separately. Retries are in memory and stop on shutdown.
+After the last failure, review the bridge log. HTTP 409 means an older event
+needs review before any payout. HTTP 422 indicates a missing or ambiguous
+link for the target. Check [vote reward gaps](../supabase/diagnostics/vote_reward_gaps.sql)
+before considering any historical corrections.
+
 ## Build
 
 ```bash
