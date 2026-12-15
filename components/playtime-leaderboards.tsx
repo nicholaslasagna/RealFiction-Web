@@ -77,6 +77,12 @@ export function PlaytimeLeaderboards() {
         { cache: "no-store", signal: controller.signal }
       )
 
+      // Failed reads only need the status. Release their response streams
+      // immediately, even when the player leaves the tab open.
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {})
+      }
+
       if (response.status === 503) {
         setBoards((current) => ({
           ...current,

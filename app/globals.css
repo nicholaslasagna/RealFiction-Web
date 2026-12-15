@@ -98,7 +98,7 @@
    * that clears the threshold everywhere it is used (now 4.53:1 and 4.83:1),
    * so the muted look is preserved rather than redesigned.
    */
-  --text-mute: #738498;
+  --text-mute: #8799ad;
 
   --gold: #f2c66d;
   --gold-bright: #ffd989;
@@ -605,85 +605,182 @@ select {
    ============================================================ */
 .hero {
   position: relative;
+  display: grid;
+  place-items: center;
   min-height: 100vh;
-  width: 100%;
+  min-height: 100svh;
+  padding: 90px 16px 36px;
   isolation: isolate;
 }
-.hero-bg {
+.hero-bg, .hero-bg-overlay {
   position: absolute;
   inset: 0;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
   z-index: -2;
 }
+.hero-bg {
+  background: url(/images/hero1.webp) center / cover no-repeat;
+}
 .hero-bg-overlay {
-  position: absolute;
-  inset: 0;
-  background-color: rgba(0, 0, 0, 0.45);
   z-index: -1;
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background: linear-gradient(180deg, rgba(0, 12, 26, .25), rgba(0, 11, 24, .68));
 }
 .hero-content {
   text-align: center;
-  position: absolute;
-  top: 52%;
-  left: 50%;
-  transform: translate(-50%, -50%);
   color: white;
+  width: min(100%, 610px);
+  min-width: 0;
   font-family: "rf-bold", sans-serif;
-  width: min(680px, 90vw);
-  animation: rfFadeIn 1.5s ease;
 }
 .hero-content #rf-logo {
-  max-width: 100%;
   height: auto;
-  width: min(420px, 80vw);
-  margin: 0 auto 6px;
+  width: min(76vw, 39svh, 410px);
+  margin: 0 auto;
 }
 .hero-content .playercount {
-  border-radius: 3px;
-  background-color: rgba(0, 0, 0, 0.46);
   display: inline-block;
-  padding: 10px 15px;
-  margin-bottom: 6px;
-  font-family: "rf-h1", sans-serif;
-  font-size: 18px;
-  color: white;
+  padding: 7px 14px;
+  background: rgba(0, 10, 19, .68);
+  font: clamp(14px, 3.7vw, 17px)/1.3 "rf-h1", sans-serif;
 }
-.hero-content .playercount .num { color: yellow; font-weight: 500; }
+.hero-content .playercount .num { color: var(--gold-bright); }
 .hero-content h1 {
-  font-family: "rf-h1", sans-serif;
-  font-size: clamp(28px, 4.4vw, 44px);
   color: white;
-  margin: 8px 0 6px;
-  letter-spacing: 0.02em;
-  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+  font: clamp(23px, 6.2vw, 41px)/1.2 "rf-h1", sans-serif;
+  margin: 14px 0 16px;
+  text-shadow: 0 3px 10px #000;
+  text-wrap: balance;
 }
-.hero-content .ip {
-  font-family: "rf-h1", sans-serif;
-  font-size: 26px;
+#join { scroll-margin-top: 100px; }
+.server-addresses {
+  width: min(100%, 470px);
+  margin-inline: auto;
+  background: rgba(3, 19, 35, .94);
+  border: 1px solid rgba(219, 234, 250, .36);
+  box-shadow: 0 5px 0 rgba(0, 6, 12, .3);
+  text-align: left;
+}
+.server-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  padding: 11px 16px;
+}
+.server-row + .server-row { border-top: 1px solid rgba(212, 232, 250, .21); }
+.server-row label > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: #ffd989;
+  font: 12px/1.4 "rf-bold", sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.server-port { color: #c4d6e5; }
+.server-row input {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
   color: white;
-  margin: 0 0 8px;
+  background: transparent;
+  font: 18px/1.3 "rf-h1", sans-serif;
+  cursor: text;
 }
-.hero-content .ip2 {
-  font-family: "rf-h1", sans-serif;
-  font-size: 18px;
-  color: rgb(204, 204, 204);
-  padding-bottom: 10px;
-  margin: 0 0 10px;
+.copy-address {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 100px;
+  min-height: 44px;
+  font: 12px/1.3 "rf-mc", monospace;
+  text-transform: uppercase;
+  background: #f2c66d;
+  color: #151209;
+  border-bottom: 3px solid #af7a22;
+  cursor: pointer;
+}
+@media (scripting: none) {
+  .copy-address { display: none; }
+  .server-row label { grid-column: 1 / -1; }
+}
+.copy-address:hover { background: #ffdc95; }
+.copy-address:active { transform: translateY(1px); }
+.server-row :focus-visible, .hero-actions summary:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+.manual-copy {
+  grid-column: 1 / -1;
+  color: white;
+  font: 14px/1.4 system-ui, sans-serif;
 }
 .hero-actions {
-  display: flex;
+  margin: 20px auto 0;
+  width: min(100%, 470px);
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+}
+.hero-actions .mc-button { width: 100%; padding: 13px 6px; font-size: 13px; }
+.hero-actions summary {
+  list-style: none;
+  background-color: #287c2c;
+  min-height: 45px;
+}
+.hero-actions summary:hover { background-color: #216625; }
+.hero-actions .mc-button--discord {
+  min-height: 45px;
+  background-color: #4752cf;
+}
+.hero-actions .mc-button--discord:hover { background-color: #3845bb; }
+.hero-actions summary::-webkit-details-marker { display: none; }
+.hero-actions details[open] { grid-column: 1 / -1; }
+.hero-actions details[open] + a { grid-column: 1 / -1; }
+.hero-actions details[open] svg { transform: rotate(180deg); }
+.join-steps {
+  background: var(--navy-deep);
+  font: 15px/1.5 system-ui, sans-serif;
+  padding: 16px 18px;
+  display: grid;
   gap: 12px;
-  justify-content: center;
-  flex-wrap: wrap;
+  text-align: left;
+}
+.join-steps strong { color: #ffd989; }
+@media (max-width: 560px) {
+  .hero { padding-block: 76px 26px; }
+  .hero-actions .mc-button { font-size: 11px; gap: 6px; }
+  .server-row { padding: 10px; gap: 6px; }
+  .server-row input { font-size: 16px; }
+  .server-row label > span { font-size: 10px; gap: 3px 8px; }
+  .copy-address { min-width: 44px; }
+  .copy-address span { display: none; }
+}
+@media (max-height: 650px) {
+  .hero-content #rf-logo { width: min(50vw, 30svh); }
+  .hero-content h1 { margin: 8px 0 12px; }
 }
 
-@keyframes rfFadeIn {
-  0% { opacity: 0; transform: translate(-50%, -45%); }
-  100% { opacity: 1; transform: translate(-50%, -50%); }
+@media (min-width: 680px) and (max-height: 500px) {
+  .hero { padding-block: 86px 16px; }
+  .hero-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(350px, 60%);
+    align-items: center;
+    width: min(90vw, 850px);
+    column-gap: 12px;
+  }
+  .hero-content h1 { grid-area: 1 / 2; font-size: 24px; align-self: end; }
+  .hero-content #join { grid-area: 2 / 2; align-self: start; }
+  .hero-content #rf-logo { width: min(39svh, 90%); grid-area: 1 / 1 / 3 / 2; align-self: center; margin-bottom: 34px; }
+  .hero-content .playercount { font-size: 13px; grid-area: 2 / 1; align-self: end; }
+  .hero-actions { margin-top: 10px; }
+  .hero-actions .mc-button { font-size: 11px; }
+  .server-row { padding: 6px 10px; }
+  .server-row input { font-size: 16px; }
+  .copy-address { min-width: 44px; }
+  .copy-address span { display: none; }
 }
 
 /* ============================================================
