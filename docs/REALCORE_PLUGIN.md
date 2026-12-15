@@ -76,7 +76,7 @@ After a crash or failed release, the old ownership record can block a replacemen
 to six minutes; `server.refuseOnDuplicate: true` will disable that replacement until it
 is restarted after expiry. Give simultaneous backends distinct IDs.
 
-Deploy migration `20261215014205_realcore_heartbeat_cadence.sql`, then the website, then the
+Deploy migration `20261215021656_realcore_heartbeat_cadence.sql`, then the website, then the
 new JAR on each backend. The website advertises 120 seconds only when the RPC returns the
 matching capability, so other deployment orders remain safe but may retain 30-second
 traffic until all three pieces are updated. Older JARs also remain compatible. For a

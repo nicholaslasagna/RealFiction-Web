@@ -145,7 +145,7 @@ running independently. This also applies when the reward backend is empty, so pu
 votes, and revocations remain deliverable. Quiet-period delivery can take up to two minutes.
 
 Heartbeats use 120 seconds only after the website and database advertise support; otherwise
-they retain 30 seconds. Deploy `supabase/migrations/20261215014205_realcore_heartbeat_cadence.sql`,
+they retain 30 seconds. Deploy `supabase/migrations/20261215021656_realcore_heartbeat_cadence.sql`,
 the website, and this JAR to enable the reduction. Clean shutdown releases the server ID;
 after a crash, its ownership record may last six minutes. See `docs/REALCORE_PLUGIN.md`
 for deployment and rollback order. No economy or playtime write cadence changes are required.
