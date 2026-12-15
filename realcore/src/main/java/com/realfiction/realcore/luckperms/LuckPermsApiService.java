@@ -130,7 +130,12 @@ public final class LuckPermsApiService implements LuckPermsService {
       boolean changed = updateMembership(user, rank);
       // A previous save may have failed after the in-memory node changed.
       // Re-save idempotent retries before acknowledging them.
-      return luckPerms.getUserManager().saveUser(user).thenApply(ignored -> changed);
+      return luckPerms.getUserManager().saveUser(user).thenApply(ignored -> {
+        // API saves bypass command auto-push. Notify online proxies and other
+        // backends only after the shared store can answer a reload.
+        luckPerms.getMessagingService().ifPresent(service -> service.pushUserUpdate(user));
+        return changed;
+      });
     });
   }
 

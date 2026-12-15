@@ -1,0 +1,7 @@
+name: RealRankDisplay
+version: '1.0.0'
+main: live.realfiction.ranks.BackendDisplay
+api-version: '1.21'
+folia-supported: true
+softdepend: [Essentials, EssentialsChat, ChatManager, RealFactions, BedWars, MurderMystery]
+description: Show the current RealFiction rank in public chat.

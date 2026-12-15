@@ -43,6 +43,11 @@ Use [Stripe setup](STRIPE_SETUP.md) for the event list and failure handling.
   Comet Trail and Enchanted Trail. Check the account badge and equip one aura
   and one trail in the lobby with `/cosmetics`. Test each rank separately and
   together, including expiration and reversal of one while retaining the other.
+  Verify [RealRankDisplay](../realrankdisplay/README.md) on the proxy and every
+  backend. Use a second client to check the sender's network player list tag
+  and public chat after a switch. Bedrock's native list uses unformatted names.
+  Test `/ranklist` separately. Check removal without reconnecting. Never add
+  a LuckPerms prefix to the dedicated groups to implement this.
   Preserve unrelated groups, orders and entitlements. Verify database prices,
   durations and the exact group or permission against `lib/store/catalog.ts`.
 - Sell one term per product family, quantity one. Terms run 30, 90, 180 or 365
