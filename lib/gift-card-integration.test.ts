@@ -263,7 +263,7 @@ test("gift-card checkout → webhook → issuance → email → claim → store 
   )
 
   // Replay.
-  await stripeWebhook(await signed(paidEvent))
+  assert.equal((await stripeWebhook(await signed(paidEvent))).status, 200)
   assert.equal(
     Number(sql(DB, `select count(*) from public.gift_cards where purchaser_order_id='${giftOrderId}'`)),
     1,
@@ -472,7 +472,7 @@ test("$5 gift credit + $2.99 Stripe, consumed only after a signed paid webhook",
       }
     }
   }
-  await stripeWebhook(await signed(productEvent))
+  assert.equal((await stripeWebhook(await signed(productEvent))).status, 200)
 
   const consumed = () =>
     Number(
@@ -486,7 +486,7 @@ test("$5 gift credit + $2.99 Stripe, consumed only after a signed paid webhook",
   assert.equal(consumed(), 500, "verified payment consumed the $5.00 exactly once")
   assert.equal(giftAvailable(recipientId), 0, "gift-origin value is now $0.00")
 
-  await stripeWebhook(await signed(productEvent))
+  assert.equal((await stripeWebhook(await signed(productEvent))).status, 200)
   assert.equal(consumed(), 500, "a replayed webhook consumes nothing additional")
 
   const rewards = rewardsFor(recipientId)
@@ -498,3 +498,81 @@ test("$5 gift credit + $2.99 Stripe, consumed only after a signed paid webhook",
     "zero gift-card rewards"
   )
 })
+
+// Exercise every duration from the migrated database, including intentionally
+// paused SKUs. Only the transports are simulated. A successful HTTP response
+// must also leave exactly the right delivery in the real PostgreSQL queue.
+const { formatRealCoreReward } = await import("./realcore-rewards.ts")
+const { GIFT_CARD_DENOMINATIONS } = await import("./gift-card/checkout-policy.ts")
+const catalog = rows(DB, `select slug, category, price_cents, duration_days, metadata
+  from public.products where active or category = 'gift_cards' order by slug`)
+
+test("the release matrix includes all 28 terms and nine gift card amounts", () => {
+  assert.equal(catalog.filter((p) => p.category !== "gift_cards").length, 28)
+  assert.deepEqual(catalog.filter((p) => p.category === "gift_cards").map((p) => p.slug),
+    GIFT_CARD_DENOMINATIONS.map((d) => d.slug).sort())
+  // Two preceding tests also created rewards. Claim those in this disposable
+  // database so each case below can detect unrelated or extra queue items.
+  rows(DB, "select * from public.poll_reward_queue('earlier-tests','global',100)")
+  sql(DB, "update public.products set active=true where category='gift_cards'")
+})
+
+for (const item of catalog) {
+  test(`checkout, retry and signed event replay for ${item.slug}`, async () => {
+    const email = `buyer${++seq}@fixture.invalid`
+    const user = account(email)
+    session.user = { id: user, email, email_confirmed_at: "2026-01-01T00:00:00Z" }
+    const gift = item.category === "gift_cards"
+    stripe.requests.length = 0
+    const data = gift
+      ? { slug: item.slug, recipientEmail: `recipient${seq}@fixture.invalid`, sendToSelf: false, checkoutAttemptId: attemptId() }
+      : { items: [{ productId: item.slug, quantity: 1 }], provider: "stripe", applyStoreCredit: false, checkoutAttemptId: attemptId() }
+    const send = () => gift
+      ? giftCheckout(request("https://realfiction.live/api/store/gift-cards/checkout", data))
+      : storeCheckout(request("https://realfiction.live/api/store/checkout", data))
+    const response = await send()
+    if (item.category === "supporter") {
+      assert.equal(response.status, 409)
+      assert.equal(stripe.requests.length, 0)
+      return
+    }
+    assert.equal(response.status, 200)
+    const { orderId } = await response.json()
+    const retry = await send()
+    assert.equal(retry.status, 200)
+    assert.equal((await retry.json()).orderId, orderId)
+    assert.equal(stripe.requests.length, 1)
+    const body = new URLSearchParams(stripe.requests[0])
+    assert.equal(body.get("line_items[0][price_data][unit_amount]"), String(item.price_cents))
+    const event = {
+      id: `evt_sim_${seq}`, type: "checkout.session.completed", livemode: true,
+      data: { object: {
+        id: stripe.lastSessionId, client_reference_id: orderId, metadata: { order_id: orderId },
+        payment_status: "paid", payment_intent: `pi_sim_${seq}`, amount_total: item.price_cents, currency: "usd"
+      } }
+    }
+    assert.equal((await stripeWebhook(await signed(event))).status, 200)
+    const replay = await stripeWebhook(await signed(event))
+    assert.equal(replay.status, 200)
+    assert.equal((await replay.json()).duplicate, true)
+    assert.equal(sql(DB, `select status from public.orders where id='${orderId}'`), "fulfilled")
+    const poll = () => rows(DB, "select * from public.poll_reward_queue('simulator','global',25)")
+    const rewards = poll()
+    if (gift) {
+      assert.equal(rewards.length, 0)
+      assert.equal(sql(DB, `select count(*) from public.gift_cards where purchaser_order_id='${orderId}'`), "1")
+      return
+    }
+    assert.equal(rewards.length, 1)
+    const reward = formatRealCoreReward(rewards[0])
+    assert.equal(reward.entitlement.status, "active")
+    assert.equal(reward.delivery.action, "grant")
+    assert.equal(reward.delivery.safeReward, true)
+    assert.equal(reward.delivery.luckPerms.permission, item.metadata.luckperms_permission)
+    assert.equal(reward.delivery.durationDays, item.duration_days)
+    assert.equal(reward.target.minecraftUuid,
+      sql(DB, `select minecraft_uuid from public.minecraft_account_links where user_id='${user}'`))
+    assert.equal(sql(DB, `select ack_status from public.ack_reward_delivery('${reward.id}','simulator','delivered',null)`), "delivered")
+    assert.equal(poll().length, 0)
+  })
+}

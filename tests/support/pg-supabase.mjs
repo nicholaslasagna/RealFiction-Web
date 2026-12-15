@@ -30,7 +30,7 @@ export function sql(database, statement, options = {}) {
   const body = options.role
     ? `begin; set local role ${options.role}; ${statement}; rollback;`
     : statement
-  const args = ["-h", SOCKET, "-U", "postgres", "-d", database, "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1"]
+  const args = ["-h", SOCKET, "-U", "postgres", "-d", database, "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"]
   // `-q` suppresses the BEGIN/SET/ROLLBACK command tags the role wrapper adds,
   // so a role-scoped call returns the same shape as an ordinary one.
   if (options.role) {
@@ -170,7 +170,11 @@ export function createPgSupabaseClient(database, { onQuery } = {}) {
                 error: null
               }
             } catch (error) {
-              outcome = { data: null, error: { message: String(error.stderr ?? error.message).slice(0, 300) } }
+              // VERBOSITY=verbose includes SQLSTATE. Preserve the same error code
+              // PostgREST returns for real unique constraints and checkout guards.
+              const detail = String(error.stderr ?? error.message)
+              const match = /^ERROR:\s+([0-9A-Z]{5}):\s+([^\n]+)/m.exec(detail)
+              outcome = { data: null, error: { code: match?.[1], message: (match?.[2] ?? detail).slice(0, 300) } }
             }
             return outcome
           }
