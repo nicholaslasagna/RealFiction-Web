@@ -188,14 +188,17 @@ test("earlier rank purchases still resolve to the same account badge without cre
   assert.equal(entitlementProductId("product:unrelated"), "unrelated")
 })
 
-test("descriptions match the lobby effects and account badges", () => {
+test("rank descriptions match public chat, player list, lobby effects and account badges", () => {
   const vip = CATALOG.find((p) => p.id === "realvip")!.description
   const supporter = CATALOG.find((p) => p.id === "realsupporter")!.description
+  assert.match(vip, /\[RealVIP\]/)
+  assert.match(supporter, /\[RealSupporter\]/)
   assert.match(vip, /Rose Aura.*Stardust Trail/)
   assert.match(supporter, /Aurora Aura.*Ember Aura.*Comet Trail.*Enchanted Trail/)
   for (const copy of [vip, supporter]) {
     assert.match(copy, /badge.*account.*lobby.*\/cosmetics/)
-    assert.doesNotMatch(copy, /temporarily unavailable|Discord|chat/i)
+    assert.match(copy, /public chat across the network.*Java’s TAB list.*Bedrock.*\/ranklist/)
+    assert.doesNotMatch(copy, /temporarily unavailable|Discord|private messages/i)
   }
   assert.match(CATALOG.find((p) => p.id === "username_colors")!.description, /lobby player list/)
   assert.doesNotMatch(JSON.stringify(CATALOG), /Discord supporter|seasonal skins|profile effects/i)

@@ -456,6 +456,8 @@ async function SignedInAccount({ userId }: { userId: string }) {
                   })}
                 </ul>
                 <p className="text-sm text-muted-foreground">
+                  Your rank tags appear beside your name in public chat across the network and in Java’s TAB list.
+                  On Bedrock, use <code className="font-semibold text-amber-200">/ranklist</code> to see visible ranks.
                   Open <code className="font-semibold text-amber-200">/cosmetics</code> in the lobby to equip
                   one aura and one trail at a time.
                 </p>

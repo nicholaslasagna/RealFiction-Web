@@ -33,6 +33,7 @@ final class TimedRankMembershipTest {
   private final List<Node> members = new ArrayList<>();
   private final List<Node> groupNodes = new ArrayList<>(List.of(node(PermissionNode.class, grant.marker(), null, true)));
   private int saves;
+  private int pushes;
   private boolean missingGroup;
   private boolean failSave;
 
@@ -99,6 +100,13 @@ final class TimedRankMembershipTest {
         }));
     return new LuckPermsApiService(null, stub(LuckPerms.class, (proxy, method, args) -> switch (method.getName()) {
       case "getUserManager" -> users;
+      case "getMessagingService" -> Optional.of(stub(net.luckperms.api.messaging.MessagingService.class,
+          (service, call, values) -> {
+            assertEquals("pushUserUpdate", call.getName());
+            assertSame(user, values[0]);
+            pushes++;
+            return null;
+          }));
       case "getGroupManager" -> groups;
       case "getNodeBuilderRegistry" -> builders;
       default -> throw new AssertionError(method);
@@ -135,13 +143,16 @@ final class TimedRankMembershipTest {
     List<Node> original = List.copyOf(members);
     failSave = true;
     assertThrows(CompletionException.class, () -> lp.applyRank(grant).join());
+    assertEquals(0, pushes);
     failSave = false;
     assertFalse(lp.applyRank(grant).join());
     assertEquals(2, saves);
+    assertEquals(1, pushes);
     assertEquals(4, members.size());
     assertEquals(grant.expiry(), members.get(3).getExpiry());
     assertTrue(lp.applyRank(revoke).join());
     assertFalse(lp.applyRank(revoke).join());
+    assertEquals(3, pushes);
     assertEquals(3, members.size());
     for (int i = 0; i < original.size(); i++) assertSame(original.get(i), members.get(i));
   }
