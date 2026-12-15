@@ -19,14 +19,13 @@ const pollSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "rewards.poll")
+    const auth = await requirePluginAuth(request, "rewards.poll")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = pollSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = pollSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid reward poll payload." }, { status: 400 })

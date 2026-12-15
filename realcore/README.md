@@ -139,6 +139,17 @@ Acknowledged rewardId=<uuid> status=delivered duplicate=false
 
 If delivery fails, RealCore acknowledges it as failed with a reason. If the website is down, RealCore retries on the next poll.
 
+With the default 30-second base interval, successful empty polls back off to 60 and then
+120 seconds. New work or errors restore the base cadence; acknowledgement retries keep
+running independently. This also applies when the reward backend is empty, so purchases,
+votes, and revocations remain deliverable. Quiet-period delivery can take up to two minutes.
+
+Heartbeats use 120 seconds only after the website and database advertise support; otherwise
+they retain 30 seconds. Deploy `supabase/migrations/20261215021656_realcore_heartbeat_cadence.sql`,
+the website, and this JAR to enable the reduction. Clean shutdown releases the server ID;
+after a crash, its ownership record may last six minutes. See `docs/REALCORE_PLUGIN.md`
+for deployment and rollback order. No economy or playtime write cadence changes are required.
+
 ## Leaderboard Placeholders
 
 RealCore caches network stat leaderboards (playtime today; votes/economy/etc. as new producers land) and exposes them through PlaceholderAPI.
@@ -162,6 +173,22 @@ Legacy playtime placeholders (still supported):
 ```
 
 The cache refresh interval and which keys to cache are set in `config.yml` under `stats.refreshSeconds` and `stats.leaderboards`. Disable the whole subsystem with `modules.stats: false`. See `docs/REALCORE_PLUGIN.md` for the full placeholder reference and API contract.
+
+Both leaderboard caches pause website reads when the backend is empty and refresh asynchronously when its first player joins. Playtime uploads no longer trigger extra leaderboard reads. Tracking, buffered writes, reward delivery, and pending retries continue independently.
+
+### Operations in 0.1.1
+
+Playtime uploads contain up to 500 events per request. A reconnect burst keeps its
+ordered start and end events, including any deferred to the next flush. Progress
+uses the same session ID and cumulative seconds on retry.
+
+The client measures the UTF-8 body against the website's 4 MiB plugin limit.
+Oversized economy batches split in order on later flushes. Each new batch keeps
+its transaction keys and waits for its own parkour receipts. An individually
+oversized transaction is permanently rejected and logged. Avoid large custom
+metadata. Temporary 403, 408 and 429 errors retain the original economy and stat
+batch IDs for the next configured flush. Drain the in-memory queues before a
+planned stop or reload. A prolonged outage can exhaust the configured buffers.
 
 `/rf stats` (admin) shows current cache size, configured keys, refresh counts, and the last fetch error.
 

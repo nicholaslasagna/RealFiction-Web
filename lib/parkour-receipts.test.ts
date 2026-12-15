@@ -59,17 +59,19 @@ mock.module("server-only", { namedExports: {}, defaultExport: {} })
 mock.module("@/lib/plugin-auth", {
   namedExports: {
     parsePluginJson: JSON.parse,
-    requirePluginAuth: async () => ({ ok: true, mode: "hmac", serverId: batch.serverId })
+    requirePluginAuth: async (request: Request) => ({ ok: true, mode: "hmac", rawBody: await request.text(), serverId: batch.serverId })
   }
 })
 const batchId = "e9505906-7308-44de-a42c-d7a51d9ab68b"
 let rpcCalls = 0
 let receiptError = false
+let rpcOverride: { data: unknown; error: unknown } | undefined
 mock.module("@/lib/supabase/service-role-rest", {
   namedExports: {
     callServiceRoleRpc: async (name: string) => {
       assert.equal(name, "apply_economy_batch")
       rpcCalls++
+      if (rpcOverride) return rpcOverride
       return { data: [{ batch_id: batchId, submitted_count: 2, duplicate_batch: true }], error: null }
     }
   }
@@ -118,4 +120,21 @@ test("mixed Bedrock batch confirms a matching retry only after a successful ledg
   const previous = rpcCalls
   assert.equal((await submit("..invalid")).status, 400)
   assert.equal(rpcCalls, previous)
+})
+
+test("unavailable or mismatched batch confirmations are retryable and cannot claim payment", async () => {
+  try {
+    for (const status of [401, 403, 408, 429]) {
+      rpcOverride = { data: null, error: { status } }
+      assert.equal((await submit("Player")).status, 503)
+    }
+    for (const data of [[], null, [{ batch_id: "wrong", submitted_count: 2 }], [{ batch_id: batchId, submitted_count: 1 }]]) {
+      rpcOverride = { data, error: null }
+      assert.equal((await submit("Player")).status, 503)
+    }
+    rpcOverride = { data: null, error: { status: 400, code: "P0001" } }
+    assert.equal((await submit("Player")).status, 400)
+  } finally {
+    rpcOverride = undefined
+  }
 })

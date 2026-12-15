@@ -14,14 +14,13 @@ const confirmSchema = z.object({
 }).refine(isMinecraftLinkIdentity, { path: ["minecraftUsername"] })
 
 export async function POST(request: Request) {
-  const rawBody = await request.text()
-  const auth = await requirePluginAuth(request, rawBody, "account-link.confirm")
+  const auth = await requirePluginAuth(request, "account-link.confirm")
 
   if (!auth.ok) {
     return auth.response
   }
 
-  const parsed = confirmSchema.safeParse(parsePluginJson(rawBody))
+  const parsed = confirmSchema.safeParse(parsePluginJson(auth.rawBody))
 
   if (!parsed.success) {
     return Response.json({ error: "Invalid account link confirmation payload." }, { status: 400 })

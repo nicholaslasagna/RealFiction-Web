@@ -75,6 +75,7 @@ public final class RealCorePlugin extends JavaPlugin {
   private final String instanceId = UUID.randomUUID().toString();
   private final AtomicBoolean duplicateServerIdHandled = new AtomicBoolean(false);
   private ScheduledTaskHandle heartbeatTask;
+  private HeartbeatTask heartbeatLoop;
   private PlaytimeTracker playtimeTracker;
   private NetworkStatService networkStatService;
   private BufferedNetworkStatWriter networkStatWriter;
@@ -567,25 +568,20 @@ public final class RealCorePlugin extends JavaPlugin {
     // Identity heartbeat runs regardless of modules: the website uses it to spot
     // two backends sharing one serverId. First beat at +1s acts as the startup
     // duplicate-id check; it is async so it never blocks (Folia-safe) enable.
-    heartbeatTask = scheduler.runAsyncRepeating(this::heartbeatTick, 1, 30);
-  }
-
-  private void heartbeatTick() {
-    PlatformApiClient client = this.apiClient;
-    RealCoreConfig cfg = this.realCoreConfig;
-    if (client == null || cfg == null) {
-      return;
-    }
+    PlatformApiClient client = apiClient;
+    RealCoreConfig cfg = realCoreConfig;
     HeartbeatRequest request =
         new HeartbeatRequest(cfg.serverId(), instanceId, cfg.serverGroup(), cfg.displayName(), false);
-    client.heartbeat(request)
-        .thenAccept(this::handleHeartbeat)
-        .exceptionally(error -> {
-          if (cfg.debug()) {
-            getLogger().warning("Server heartbeat failed: " + error.getMessage());
-          }
-          return null;
-        });
+    HeartbeatTask loop = new HeartbeatTask(() -> client.heartbeat(request), (response, error) -> {
+      if (error == null) {
+        handleHeartbeat(response);
+      } else if (cfg.debug()) {
+        getLogger().warning("Server heartbeat failed: " + error.getMessage());
+      }
+    });
+    heartbeatLoop = loop;
+    // Local checks avoid scheduler jitter delaying a 30-second legacy heartbeat by another 30 seconds.
+    heartbeatTask = scheduler.runAsyncRepeating(loop, 1, 1);
   }
 
   private void handleHeartbeat(HeartbeatResponse response) {
@@ -611,13 +607,17 @@ public final class RealCorePlugin extends JavaPlugin {
   }
 
   private void releaseHeartbeat() {
+    CompletableFuture<Void> settled = heartbeatLoop == null
+        ? CompletableFuture.completedFuture(null) : heartbeatLoop.stop();
     PlatformApiClient client = this.apiClient;
     RealCoreConfig cfg = this.realCoreConfig;
     if (client == null || cfg == null || !cfg.hmacSecretConfigured()) {
       return;
     }
     try {
-      client.heartbeat(new HeartbeatRequest(cfg.serverId(), instanceId, cfg.serverGroup(), cfg.displayName(), true))
+      // Release after the final renewal so it cannot recreate the owner row afterward.
+      settled.thenCompose(ignored -> client.heartbeat(
+          new HeartbeatRequest(cfg.serverId(), instanceId, cfg.serverGroup(), cfg.displayName(), true)))
           .get(2, TimeUnit.SECONDS);
     } catch (Exception ignored) {
       // Best-effort release; a stale registry row simply ages out via the timeout.
@@ -633,12 +633,15 @@ public final class RealCorePlugin extends JavaPlugin {
         apiClient);
     playtimeTracker.start();
 
-    // Seed players already online (e.g. after /rf reload). Capture the online
-    // list on the global region thread so this stays Folia-safe.
+    // Seed on each player's region so a concurrent quit cannot leave a phantom session.
     PlaytimeTracker tracker = playtimeTracker;
     scheduler.runGlobal(() -> {
       for (Player player : getServer().getOnlinePlayers()) {
-        tracker.onJoin(player.getUniqueId(), player.getName());
+        scheduler.runForPlayer(player, () -> {
+          if (player.isOnline()) {
+            tracker.onJoin(player.getUniqueId(), player.getName());
+          }
+        });
       }
     });
   }
@@ -659,6 +662,17 @@ public final class RealCorePlugin extends JavaPlugin {
         scheduler,
         apiClient);
     networkStatService.start();
+
+    NetworkStatService stats = networkStatService;
+    scheduler.runGlobal(() -> {
+      for (Player player : getServer().getOnlinePlayers()) {
+        scheduler.runForPlayer(player, () -> {
+          if (player.isOnline()) {
+            stats.onJoin(player.getUniqueId());
+          }
+        });
+      }
+    });
 
     networkStatWriter = new BufferedNetworkStatWriter(
         realCoreConfig,
@@ -879,6 +893,10 @@ public final class RealCorePlugin extends JavaPlugin {
     if (playtimeTracker != null) {
       playtimeTracker.stop();
       playtimeTracker = null;
+    }
+    if (heartbeatLoop != null) {
+      heartbeatLoop.stop();
+      heartbeatLoop = null;
     }
     if (heartbeatTask != null) {
       heartbeatTask.cancel();

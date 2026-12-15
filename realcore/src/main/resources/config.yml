@@ -17,6 +17,9 @@ server:
 
 hmacSecret: "CHANGE_ME"
 
+# Reward polls use this base cadence when work arrives or a request fails.
+# Empty queues back off to at most 120s (unless this base is already longer).
+# Acknowledgement retries retain the base cadence and their own retry backoff.
 pollIntervalSeconds: 30
 requestTimeoutSeconds: 10
 pollLimit: 25
@@ -236,7 +239,8 @@ economy:
 playtime:
   # How often active sessions are reported to the website.
   flushIntervalSeconds: 60
-  # How often the leaderboard cache is refreshed (for placeholders/holograms).
+  # Refresh cadence while players are online; an empty server's first join
+  # refreshes immediately. This does not pause session uploads or retries.
   leaderboardRefreshSeconds: 300
   # How many entries each leaderboard placeholder set exposes.
   leaderboardSize: 10
@@ -255,6 +259,7 @@ playtime:
 # (playtime.* keys: _time and _seconds format seconds; _value is raw)
 stats:
   enabled: true
+  # Cache reads pause when empty and refresh on the first join; stat writes continue.
   refreshSeconds: 120
   leaderboardSize: 10
   leaderboards:

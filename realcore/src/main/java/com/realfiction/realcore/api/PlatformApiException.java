@@ -11,4 +11,10 @@ public final class PlatformApiException extends RuntimeException {
   public int statusCode() {
     return statusCode;
   }
+
+  /** Edge blocks, timeouts and throttling can clear without changing the batch. */
+  public boolean permanentBatchRejection() {
+    return statusCode >= 400 && statusCode < 500
+        && statusCode != 403 && statusCode != 408 && statusCode != 429;
+  }
 }

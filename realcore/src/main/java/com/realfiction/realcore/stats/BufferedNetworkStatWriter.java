@@ -41,14 +41,14 @@ import java.util.logging.Logger;
  * {@code network_stat_batches}, so reusing a {@code batchId} after a transient
  * failure is a no-op on the second arrival. Failure handling:
  * <ul>
- *   <li><b>5xx / network errors</b>: the batch is pushed onto a retry deque
+ *   <li><b>403, 408, 429, 5xx / network errors</b>: the batch is pushed onto a retry deque
  *       <em>with the same {@code batchId}</em>. New events keep accumulating in
  *       the working buffer; they get their own future {@code batchId}. The
  *       retry deque is drained oldest-first on the next flush. We stop sending
  *       on the first retry failure of a flush cycle to avoid hammering a sick
  *       backend.</li>
- *   <li><b>4xx</b>: the batch is dropped and {@link #droppedBatchCount}
- *       incremented; we log once at warning. A 4xx means the payload itself was
+ *   <li><b>Other 4xx</b>: the batch is dropped and {@link #droppedBatchCount}
+ *       incremented; we log once at warning. The payload itself was
  *       rejected (validation, auth, prefix-allowlist) - retrying won't help.</li>
  *   <li><b>Backpressure</b>: if the working buffer + retry deque event totals
  *       exceed {@link StatsConfig.WriterConfig#bufferSize}, new events are
@@ -268,7 +268,7 @@ public final class BufferedNetworkStatWriter implements NetworkStatWriter {
       return;
     }
     Throwable root = unwrap(error);
-    if (root instanceof PlatformApiException api && api.statusCode() >= 400 && api.statusCode() < 500) {
+    if (root instanceof PlatformApiException api && api.permanentBatchRejection()) {
       onClientError(batch, fromRetryDeque, api);
       return;
     }

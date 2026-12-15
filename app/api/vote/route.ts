@@ -1,7 +1,6 @@
 import { z } from "zod"
 
 import { isBedrockServerName } from "@/lib/minecraft-link-identity"
-import { readBoundedRequestText } from "@/lib/bounded-request-text"
 
 import {
   getRequestSecret,
@@ -10,7 +9,7 @@ import {
   sha256Hex,
   verifySharedSecret
 } from "@/lib/security"
-import { requirePluginAuth } from "@/lib/plugin-auth"
+import { readPluginBody, requirePluginAuth } from "@/lib/plugin-auth"
 import { getSupabaseServiceRoleClient } from "@/lib/supabase/service-role"
 
 // The signed JSON envelope has only a handful of small fields. Leave room
@@ -73,11 +72,11 @@ function hasPluginAuthHeaders(request: Request) {
   ].some((header) => Boolean(request.headers.get(header)))
 }
 
-async function authorizeVoteRequest(request: Request, rawBody: string) {
+async function authorizeVoteRequest(request: Request) {
   const pluginHeaders = hasPluginAuthHeaders(request)
 
   if (pluginHeaders) {
-    return requirePluginAuth(request, rawBody, "vote")
+    return requirePluginAuth(request, "vote", MAX_VOTE_BODY_BYTES)
   }
 
   const providedSecret = getRequestSecret(request, "x-realfiction-vote-secret")
@@ -97,25 +96,18 @@ async function authorizeVoteRequest(request: Request, rawBody: string) {
     return { ok: false as const, response: Response.json({ error: "Unauthorized vote webhook." }, { status: 401 }) }
   }
 
+  const rawBody = await readPluginBody(request, MAX_VOTE_BODY_BYTES)
+  if (rawBody instanceof Response) return { ok: false as const, response: rawBody }
   return {
     ok: true as const,
     mode: "shared-secret" as const,
-    serverId: request.headers.get("x-realfiction-plugin-server-id") ?? "vote-webhook"
+    serverId: request.headers.get("x-realfiction-plugin-server-id") ?? "vote-webhook",
+    rawBody
   }
 }
 
 export async function POST(request: Request) {
-  let rawBody: string | null
-  try {
-    rawBody = await readBoundedRequestText(request, MAX_VOTE_BODY_BYTES)
-  } catch {
-    return Response.json({ error: "Invalid vote payload." }, { status: 400 })
-  }
-
-  if (rawBody === null) {
-    return Response.json({ error: "Vote payload too large." }, { status: 413 })
-  }
-  const auth = await authorizeVoteRequest(request, rawBody)
+  const auth = await authorizeVoteRequest(request)
 
   if (!auth.ok) {
     return auth.response
@@ -123,7 +115,7 @@ export async function POST(request: Request) {
 
   const body = (() => {
     try {
-      return JSON.parse(rawBody || "null") as unknown
+      return JSON.parse(auth.rawBody || "null") as unknown
     } catch {
       return null
     }

@@ -19,14 +19,13 @@ const heartbeatSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "server.heartbeat")
+    const auth = await requirePluginAuth(request, "server.heartbeat")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = heartbeatSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = heartbeatSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid server heartbeat payload." }, { status: 400 })
@@ -40,6 +39,7 @@ export async function POST(request: Request) {
       conflict?: boolean
       active_instance?: string | null
       active_since?: string | null
+      heartbeat_interval_seconds?: number
     }>>("heartbeat_plugin_server", {
       p_server_id: parsed.data.serverId,
       p_instance_id: parsed.data.instanceId,
@@ -55,13 +55,18 @@ export async function POST(request: Request) {
     }
 
     const row = Array.isArray(data) ? data[0] : data
-    const conflict = Boolean(row?.conflict)
+    if (!row || typeof row.conflict !== "boolean") {
+      return safeJsonError("Server heartbeat could not be recorded.", 503)
+    }
+    const conflict = row.conflict
 
     return Response.json({
       ok: !conflict,
       conflict,
       activeInstance: row?.active_instance ?? null,
-      activeSince: row?.active_since ?? null
+      activeSince: row.active_since ?? null,
+      // Older databases retain their 60s ownership window; never slow those clients.
+      heartbeatIntervalSeconds: !conflict && row.heartbeat_interval_seconds === 120 ? 120 : 30
     })
   } catch (error) {
     console.error("plugin_server_heartbeat_error", describeError(error))

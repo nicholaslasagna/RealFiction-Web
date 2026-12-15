@@ -23,14 +23,13 @@ type BalanceResult = {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "economy.balance")
+    const auth = await requirePluginAuth(request, "economy.balance")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = balanceSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = balanceSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid economy balance payload." }, { status: 400 })

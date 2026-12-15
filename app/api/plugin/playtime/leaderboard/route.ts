@@ -22,14 +22,13 @@ type LeaderboardRow = {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await request.text()
-    const auth = await requirePluginAuth(request, rawBody, "playtime.leaderboard")
+    const auth = await requirePluginAuth(request, "playtime.leaderboard")
 
     if (!auth.ok) {
       return auth.response
     }
 
-    const parsed = leaderboardSchema.safeParse(parsePluginJson(rawBody))
+    const parsed = leaderboardSchema.safeParse(parsePluginJson(auth.rawBody))
 
     if (!parsed.success) {
       return Response.json({ error: "Invalid leaderboard request." }, { status: 400 })

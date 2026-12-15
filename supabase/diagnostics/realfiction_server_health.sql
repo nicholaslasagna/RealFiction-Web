@@ -10,7 +10,7 @@ with cron_access as (
   where n.nspname = 'cron' and c.relname in ('job', 'job_run_details')
 ), heartbeats as (
   select last_seen_at from public.plugin_servers
-  where last_seen_at > now() - interval '60 seconds'
+  where last_seen_at > now() - interval '360 seconds'
   order by last_seen_at desc limit 1001
 ), expired as (
   select expires_at from public.plugin_request_nonces
@@ -32,7 +32,9 @@ select now() as observed_at,
        (row_security_active('public.reward_queue'::regclass)
          or row_security_active('public.plugin_request_nonces'::regclass)
          or row_security_active('public.plugin_servers'::regclass)) as rls_may_filter,
-       (select count(*) from heartbeats) as ids_seen_last_60s,
+       (select count(*) from heartbeats where last_seen_at > now() - interval '60 seconds') as ids_seen_last_60s,
+       (select count(*) from heartbeats where last_seen_at > now() - interval '150 seconds') as ids_seen_last_150s,
+       (select count(*) from heartbeats) as ids_seen_last_360s,
        exists (select 1 from pg_catalog.pg_extension where extname = 'pg_cron') as cron_installed,
        cron_tables_readable,
        to_regprocedure('public.cleanup_plugin_request_nonces(integer)') is not null as batched_prune_present,

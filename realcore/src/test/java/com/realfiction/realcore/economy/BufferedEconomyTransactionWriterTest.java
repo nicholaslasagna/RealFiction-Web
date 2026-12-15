@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.realfiction.realcore.api.PlatformApiClient;
 import com.realfiction.realcore.api.PlatformApiException;
 import com.realfiction.realcore.api.dto.EconomyTransactionsRequest;
 import com.realfiction.realcore.api.dto.EconomyTransactionsResponse;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -92,6 +95,79 @@ final class BufferedEconomyTransactionWriterTest {
     EconomyTransactionsRequest retry = transport.lastRequest();
     assertEquals(first.batchId, retry.batchId);
     assertEquals(0, writer.pendingBatchCount());
+  }
+
+  @Test
+  void policyBlockOrThrottleRetainsOriginalBatchAndSingleRetryPerFlush() {
+    writer.enqueue(earn("idem-1", 100));
+    String first = null;
+    for (int status : List.of(403, 408, 429)) {
+      transport.completeWithClientError(status);
+      writer.flushOnce();
+      if (first == null) first = transport.lastRequest().batchId;
+      assertEquals(first, transport.lastRequest().batchId);
+      assertEquals(1, writer.pendingTransactionCount());
+      assertEquals(0, writer.droppedBatchCount());
+    }
+    assertEquals(3, transport.requests.size());
+    transport.completeWithSuccess(1, 0, false);
+    writer.flushOnce();
+    assertEquals(first, transport.lastRequest().batchId);
+    assertEquals(0, writer.queuedTransactionCount());
+  }
+
+  @Test
+  void oversizedBatchAfterThrottleSplitsWithoutDroppingOrReorderingTransactions() {
+    writer.enqueue(earn("idem-1", 100));
+    writer.enqueue(earn("idem-2", 200));
+    writer.enqueue(earn("idem-3", 300));
+    transport.completeWithClientError(429);
+    writer.flushOnce();
+    String firstBatch = transport.lastRequest().batchId;
+    transport.completeWithClientError(413);
+    writer.flushOnce();
+    assertEquals(firstBatch, transport.lastRequest().batchId);
+    assertEquals(0, writer.pendingBatchCount());
+    assertEquals(3, writer.queuedTransactionCount());
+    assertEquals(0, writer.droppedBatchCount());
+    transport.completeWithSuccess(1, 0, false);
+    for (String key : List.of("idem-1", "idem-2", "idem-3")) {
+      writer.flushOnce();
+      var request = transport.lastRequest();
+      assertEquals(1, request.transactions.size());
+      assertEquals(key, request.transactions.getFirst().idempotencyKey);
+      assertNotEquals(firstBatch, request.batchId);
+    }
+    assertEquals(0, writer.queuedTransactionCount());
+    assertEquals(3, writer.appliedTransactionCount());
+  }
+
+  @Test
+  void singleOversizedTransactionCannotBlockAValidSibling() {
+    writer.enqueue(earn("oversized", 100));
+    writer.enqueue(earn("valid", 200));
+    transport.completeWithClientError(413);
+    writer.flushOnce();
+    writer.flushOnce();
+    assertEquals("oversized", transport.lastRequest().transactions.getFirst().idempotencyKey);
+    assertEquals(1, writer.droppedBatchCount());
+    assertEquals(1, writer.queuedTransactionCount());
+    transport.completeWithSuccess(1, 0, false);
+    writer.flushOnce();
+    assertEquals("valid", transport.lastRequest().transactions.getFirst().idempotencyKey);
+    assertEquals(1, writer.appliedTransactionCount());
+  }
+
+  @Test
+  void apiRejectsOverFourMiBUtf8LocallyBeforeSending() {
+    try (var client = new PlatformApiClient(config, null)) {
+      var tx = new EconomyTransactionsRequest.Transaction(UUID.randomUUID().toString(), "Alex", 100,
+          "gameplay_earn", "Test", "idem-1", null, null, Map.of("data", "界".repeat(1_400_000)));
+      var request = new EconomyTransactionsRequest("smp-1", "smp", "realfiction_main",
+          UUID.randomUUID().toString(), List.of(tx));
+      var error = assertThrows(CompletionException.class, () -> client.postEconomyTransactions(request).join());
+      assertEquals(413, ((PlatformApiException) error.getCause()).statusCode());
+    }
   }
 
   @Test

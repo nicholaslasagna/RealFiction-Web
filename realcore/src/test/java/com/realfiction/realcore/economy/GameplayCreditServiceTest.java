@@ -181,6 +181,30 @@ final class GameplayCreditServiceTest {
   }
 
   @Test
+  void parkourUsesVerifiedNewPositionsAfterBatchSplit() throws InvalidConfigurationException {
+    ParkourFixture fixture = parkourFixture(false, request -> {
+      if (request.transactions.size() > 1) {
+        return CompletableFuture.failedFuture(new PlatformApiException("too large", 413));
+      }
+      boolean first = request.transactions.getFirst().externalRefId.equals("course_1");
+      return CompletableFuture.completedFuture(receipt(request, first ? List.of() : List.of(0)));
+    });
+    var missed = fixture.credits.credit(PLAYER, "Alex", 100, "time", "course_1", "lobby-1").toCompletableFuture();
+    var paid = fixture.credits.credit(PLAYER, ".Alex", 200, "time", "course_2", "lobby-1").toCompletableFuture();
+    fixture.economy.requestFlush();
+    assertFalse(paid.isDone());
+    assertFalse(missed.isDone());
+    fixture.economy.requestFlush();
+    assertTrue(missed.isDone());
+    assertFalse(missed.join());
+    assertFalse(paid.isDone());
+    fixture.economy.requestFlush();
+    assertTrue(paid.isDone());
+    assertTrue(paid.join());
+    fixture.economy.stop();
+  }
+
+  @Test
   void parkourRejectsAggregateOnlyResponsesAndWrongBatch() throws InvalidConfigurationException {
     for (String mode : List.of("aggregate", "wrong-batch", "wrong-currency", "client-error")) {
       ParkourFixture fixture = parkourFixture(false, request -> {
