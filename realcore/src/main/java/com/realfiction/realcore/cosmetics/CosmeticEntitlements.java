@@ -6,6 +6,8 @@ import java.util.Set;
 /** Maps cosmetic LuckPerms permissions to player-facing unlock labels. */
 public final class CosmeticEntitlements {
   private static final Map<String, String> LABELS = Map.of(
+      "realfiction.rank.realvip", "&d&lRealVIP",
+      "realfiction.rank.realsupporter", "&b&lRealSupporter",
       CosmeticsConstants.PERM_PETS, "&aPets Pack",
       CosmeticsConstants.PERM_PARTICLES, "&bParticle Vault",
       CosmeticsConstants.PERM_USERNAME_COLORS, "&dUsername Colors",

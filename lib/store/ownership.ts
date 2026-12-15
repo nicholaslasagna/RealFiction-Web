@@ -6,7 +6,7 @@ import {
   type EntitlementRecord,
   type EntitlementView
 } from "@/lib/store/access-view"
-import { findPrice } from "@/lib/store/catalog"
+import { entitlementProductId } from "@/lib/store/catalog"
 
 /**
  * Product ids this account currently owns, resolved SERVER-SIDE from
@@ -72,17 +72,4 @@ export async function getStorefrontAccess(userId: string | null): Promise<Storef
     // out rather than failing the page.
     return { entitlements: [] }
   }
-}
-
-/**
- * `product:realvip-3m` -> `realvip`.
- *
- * Entitlements are keyed by the DURATION slug that was bought, but the store
- * card is per PRODUCT — so the duration suffix is stripped to group a customer's
- * 1m, 3m, 6m and 12m purchases of the same product together.
- */
-function entitlementProductId(entitlementKey: string): string {
-  const slug = entitlementKey.replace(/^product:/, "")
-  const match = findPrice(slug)
-  return match ? match.product.id : slug.replace(/-(1|3|6|12)m$/, "")
 }

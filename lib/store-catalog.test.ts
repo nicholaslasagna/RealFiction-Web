@@ -13,6 +13,9 @@ register("./test-alias-hook.mjs", import.meta.url)
 
 import {
   BILLING_DISCLOSURE,
+  deliveryGroup,
+  deliveryPermission,
+  entitlementProductId,
   bestValueSlug,
   CATALOG,
   DURATION_LABEL,
@@ -162,9 +165,37 @@ test("copy uses US spelling", () => {
   }
 })
 
-test("descriptions match the lobby features and paused ranks", () => {
-  for (const product of CATALOG.filter((row) => row.category === "supporter")) {
-    assert.match(product.description, /temporarily unavailable/)
+test("only the two rank IDs grant timed groups, separate from permissions", () => {
+  for (const product of purchasableProducts()) {
+    const rank = ["realvip", "realsupporter"].includes(product.id)
+    assert.equal(deliveryGroup(product.id), rank ? product.id : undefined)
+    assert.equal(Boolean(deliveryPermission(product.id)), !rank)
+    for (const price of product.prices) {
+      assert.equal(entitlementProductId("product:" + price.slug), product.id)
+      assert.equal(deliveryGroup(price.slug), undefined)
+    }
+  }
+  for (const key of ["RealVIP", "real-supporter", "realvip.extra", "constructor", ""]) {
+    assert.equal(deliveryGroup(key), undefined)
+  }
+})
+
+test("earlier rank purchases still resolve to the same account badge without creating new SKUs", () => {
+  for (const key of ["realvip-monthly", "realvip-permanent", "real-supporter", "real-supporter-permanent"]) {
+    assert.equal(entitlementProductId("product:" + key), key.startsWith("realvip") ? "realvip" : "realsupporter")
+    assert.equal(isPurchasableSlug(key), false)
+  }
+  assert.equal(entitlementProductId("product:unrelated"), "unrelated")
+})
+
+test("descriptions match the lobby effects and account badges", () => {
+  const vip = CATALOG.find((p) => p.id === "realvip")!.description
+  const supporter = CATALOG.find((p) => p.id === "realsupporter")!.description
+  assert.match(vip, /Rose Aura.*Stardust Trail/)
+  assert.match(supporter, /Aurora Aura.*Ember Aura.*Comet Trail.*Enchanted Trail/)
+  for (const copy of [vip, supporter]) {
+    assert.match(copy, /badge.*account.*lobby.*\/cosmetics/)
+    assert.doesNotMatch(copy, /temporarily unavailable|Discord|chat/i)
   }
   assert.match(CATALOG.find((p) => p.id === "username_colors")!.description, /lobby player list/)
   assert.doesNotMatch(JSON.stringify(CATALOG), /Discord supporter|seasonal skins|profile effects/i)

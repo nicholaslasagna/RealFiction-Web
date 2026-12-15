@@ -592,7 +592,7 @@ test("a zero-value cart is rejected even when the buyer has credit", async () =>
 })
 
 
-test("paused ranks, duplicate terms and stale delivery metadata cannot reserve money", async () => {
+test("unverified rank mappings, duplicate terms and stale delivery metadata cannot reserve money", async () => {
   reset()
   const before = { ...calls }
   try {
@@ -612,6 +612,35 @@ test("paused ranks, duplicate terms and stale delivery metadata cannot reserve m
       assert.equal((await POST(checkoutRequest(VALID_BODY))).status, 409)
     }
     assert.deepEqual(calls, before)
+  } finally {
+    drift = {}
+  }
+})
+
+test("a valid rank needs the exact dedicated group and only that grant", async () => {
+  const body = { ...VALID_BODY, items: [{ productId: "realvip-1m", quantity: 1 }] }
+  const metadata = { safe_reward: true, cosmetic_only: true, duration_months: 1, luckperms_group: "realvip" }
+  const row = { category: "supporter", duration_days: 30 }
+  try {
+    reset()
+    const before = { ...calls }
+    for (const unsafe of [
+      { luckperms_group: "vip" }, { luckperms_group: "realsupporter" },
+      { luckperms_permission: "realfiction.lobby.flight" }, { luckperms_prefix: "legacy" },
+      { cosmetic_only: false }, { duration_months: 12 }, { extra_grant: true }
+    ]) {
+      drift = { ...row, metadata: { ...metadata, ...unsafe } }
+      assert.equal((await POST(checkoutRequest(body))).status, 409)
+    }
+    assert.deepEqual(calls, before)
+    drift = { ...row, metadata }
+    // The fixture rejects all outbound requests. A valid, credit-funded
+    // purchase must complete through the same server-side delivery check.
+    creditBalanceCents = 499
+    assert.equal((await POST(checkoutRequest({ ...body, applyStoreCredit: true }))).status, 200)
+    assert.equal(calls.createPendingOrder, 1)
+    assert.equal(calls.completeStoreCredit, 1)
+    assert.equal(calls.stripeFetch, 0)
   } finally {
     drift = {}
   }

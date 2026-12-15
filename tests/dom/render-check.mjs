@@ -276,19 +276,19 @@ try {
 
   check("every available product offers FOUR durations as radio options", () => {
     const radios = (store.html.match(/type="radio"/g) ?? []).length
-    // 5 available products x 4 durations.
-    assert.equal(radios, 20)
-    assert.equal((text(store.html).match(/Sales paused/g) ?? []).length, 2)
+    // 7 available products x 4 durations.
+    assert.equal(radios, 28)
+    assert.equal((text(store.html).match(/Sales paused/g) ?? []).length, 0)
     for (const rank of ["RealVIP", "RealSupporter"]) {
-      assert.ok(text(store.html).includes(`${rank} is temporarily unavailable`))
-      assert.ok(!store.html.includes(`aria-label="${rank} duration"`))
+      assert.ok(text(store.html).includes(`${rank} badge on your account`))
+      assert.ok(store.html.includes(`aria-label="${rank} duration"`))
     }
   })
 
   check("every card carries the one-time-payment disclosure", () => {
     const body = text(store.html)
-    assert.equal((body.match(/One-time payment/g) ?? []).length, 5)
-    assert.equal((body.match(/Does not automatically renew/g) ?? []).length, 5)
+    assert.equal((body.match(/One-time payment/g) ?? []).length, 7)
+    assert.equal((body.match(/Does not automatically renew/g) ?? []).length, 7)
   })
 
   check("prices, monthly rates and savings are all rendered", () => {
@@ -345,7 +345,7 @@ try {
 
   check("existing access does not offer overlapping purchases", () => {
     assert.match(text(active.html), /Already active/)
-    assert.equal((text(active.html).match(/Sales paused/g) ?? []).length, 2)
+    assert.equal((text(active.html).match(/Sales paused/g) ?? []).length, 0)
     assert.doesNotMatch(active.html, /aria-label="Particle Vault duration"/)
     assert.doesNotMatch(text(active.html), /would extend access/)
   })
@@ -358,10 +358,10 @@ try {
   })
 
   const expired = await get("/dev/preview/expired-realvip")
-  check("expired rank access does not re-enable purchases", () => {
+  check("expired rank access permits a new purchase", () => {
     assert.match(text(expired.html), /Expired July 5, 2026/)
-    assert.equal((text(expired.html).match(/Sales paused/g) ?? []).length, 2)
-    assert.doesNotMatch(expired.html, /aria-label="RealVIP duration"/)
+    assert.equal((text(expired.html).match(/Sales paused/g) ?? []).length, 0)
+    assert.match(expired.html, /aria-label="RealVIP duration"/)
   })
 
   const expiredCosmetic = await get("/dev/preview/expired-cosmetic")
@@ -373,13 +373,15 @@ try {
 
   for (const state of ["active-realvip", "active-realsupporter"]) {
     const rank = await get(`/dev/preview/${state}`)
-    check(`${state} keeps the existing term without offering either rank for sale`, () => {
+    check(`${state} blocks a duplicate term but allows the other rank`, () => {
       const body = text(rank.html)
       assert.equal((body.match(/Active until/g) ?? []).length, 1)
       assert.equal((body.match(/Already active/g) ?? []).length, 1)
-      assert.equal((body.match(/Sales paused/g) ?? []).length, 1)
+      assert.equal((body.match(/Sales paused/g) ?? []).length, 0)
       assert.ok(!/included with/i.test(body))
-      assert.doesNotMatch(rank.html, /aria-label="Real(VIP|Supporter) duration"/)
+      const vipHeld = state === "active-realvip"
+      assert.equal(rank.html.includes('aria-label="RealVIP duration"'), !vipHeld)
+      assert.equal(rank.html.includes('aria-label="RealSupporter duration"'), vipHeld)
     })
   }
 

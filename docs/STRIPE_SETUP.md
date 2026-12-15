@@ -4,7 +4,8 @@ Use the dedicated RealFiction Stripe account. Keep the Ko-fi Connect account
 separate. Confirm business activation, payouts, statement descriptor, support
 details and account requirements before launch. Follow the
 [payment launch checklist](PAYMENTS_GO_LIVE.md) for player account, catalog,
-database and delivery checks. Ranks and direct username gifts are paused.
+database and delivery checks. Test all four terms of both supporter ranks.
+Direct username gifts remain disabled.
 
 ## Environments and credentials
 

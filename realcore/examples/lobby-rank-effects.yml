@@ -1,0 +1,48 @@
+# Merge these six entries into Lobby1's plugins/RealCore/config.yml.
+# Preserve all other keys and existing options. This is a partial example.
+cosmetics:
+  options:
+    particles:
+      rose-aura:
+        name: '&dRose Aura'
+        material: PINK_TULIP
+        permission: realfiction.rank.realvip
+        particle: HEART
+        lore:
+        - '&7Exclusive to &dRealVIP&7 in the lobby.'
+      aurora-aura:
+        name: '&bAurora Aura'
+        material: AMETHYST_SHARD
+        permission: realfiction.rank.realsupporter
+        particle: WITCH
+        lore:
+        - '&7Exclusive to &bRealSupporter&7 in the lobby.'
+      ember-aura:
+        name: '&bEmber Aura'
+        material: BLAZE_POWDER
+        permission: realfiction.rank.realsupporter
+        particle: FLAME
+        lore:
+        - '&7Exclusive to &bRealSupporter&7 in the lobby.'
+    trails:
+      stardust-trail:
+        name: '&dStardust Trail'
+        material: NETHER_STAR
+        permission: realfiction.rank.realvip
+        particle: END_ROD
+        lore:
+        - '&7Exclusive to &dRealVIP&7 in the lobby.'
+      comet-trail:
+        name: '&bComet Trail'
+        material: BLUE_ICE
+        permission: realfiction.rank.realsupporter
+        particle: SOUL_FIRE_FLAME
+        lore:
+        - '&7Exclusive to &bRealSupporter&7 in the lobby.'
+      enchanted-trail:
+        name: '&bEnchanted Trail'
+        material: ENCHANTED_BOOK
+        permission: realfiction.rank.realsupporter
+        particle: ENCHANT
+        lore:
+        - '&7Exclusive to &bRealSupporter&7 in the lobby.'

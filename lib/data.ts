@@ -44,14 +44,7 @@ export type ProductCategory =
   | "gift-cards"
 
 
-/**
- * Storefront product, derived from lib/store/catalog.ts.
- *
- * The old shape carried 1m/3m/6m/12m tiers. Those SKUs are retired from sale
- * (migration 202607230001): ranks and cosmetics are permanent, and the one
- * fixed-term product is the RealFiction+ pass. Keeping tiers would let the
- * storefront offer slugs the server now refuses.
- */
+/** Each game item has four fixed durations and an independent grant. */
 export type StoreProduct = {
   id: string
   name: string
@@ -515,7 +508,7 @@ export const updates: UpdateEntry[] = [
           "Live network leaderboards for total playtime and economy balance, with real Minecraft skin avatars.",
           "Live BlueMap embeds for SMP, Factions, and RealAnarchy.",
           "Public economy balance lookup tied to your linked Minecraft account.",
-          "Gift card redemption form on the account page (back-end activation rolling out next)."
+          "Claim existing gift cards with the private link from your email and a matching verified account."
         ]
       },
       {
@@ -553,12 +546,12 @@ export const updates: UpdateEntry[] = [
       "RealFiction store products are cosmetics, supporter identity, visual effects, and lobby convenience only.",
     tags: ["No P2W", "Cosmetics", "Supporter"],
     body:
-      "We're formalizing what the RealFiction store does and doesn't sell. The short version: cosmetics, supporter identity, visual effects, lobby-only convenience, and gift cards. Nothing that changes the outcome of gameplay.",
+      "We're formalizing what the RealFiction store does and doesn't sell. We sell cosmetics, supporter badges, visual effects and lobby perks. Nothing that changes the outcome of gameplay.",
     sections: [
       {
         heading: "What the store sells",
         items: [
-          "December 15 update — New RealVIP and RealSupporter sales are paused. Existing access is unchanged.",
+          "RealVIP and RealSupporter each have an account badge and exclusive lobby effects. Use /cosmetics to equip one aura and one trail at a time.",
           "Pets, particles, username colors, and cosmetic bundles.",
           "Lobby flight — usable only in hubs, not in survival, factions, or PvP areas.",
           "Already have a gift card? You can still claim it and spend your credit on eligible items."
@@ -633,11 +626,11 @@ export const architectureHighlights = [
   },
   {
     title: "Server rewards",
-    body: "Cosmetics, supporter perks, and vote rewards are delivered to the right Minecraft account."
+    body: "Linked players receive their lobby cosmetics and vote rewards in game."
   },
   {
     title: "Fair store",
-    body: "The shop stays focused on cosmetics, identity, profile style, lobby fun, and supporter status."
+    body: "The shop offers account badges, cosmetics and lobby perks."
   }
 ]
 
@@ -655,7 +648,7 @@ export const accountPanels = [
   {
     title: "Owned Cosmetics",
     status: "Synced to server",
-    body: "Permanent unlocks, supporter perks, lobby effects, particles, pets, and profile frames stay tied to your account."
+    body: "See your current ranks, pets and lobby effects and check when each term ends."
   },
   {
     title: "Security",

@@ -37,10 +37,10 @@ const PERKS: Perk[] = [
     blurb: "Choose the Atelier Orb, Starlight Wisp or Moon Moth as your lobby companion. Open /cosmetics in the lobby and select Pets."
   },
   {
-    label: "RealVIP",
+    label: "Ranks",
     icon: NetherStarIcon,
     category: "supporter",
-    blurb: "RealVIP is temporarily unavailable. Existing access is unchanged."
+    blurb: "Choose RealVIP or RealSupporter for an account badge and exclusive lobby effects. Each rank has its own auras and trails. Equip one of each in /cosmetics."
   },
   {
     label: "Pets",
@@ -190,7 +190,7 @@ function PerkModal({ perk, onClose }: { perk: Perk; onClose: () => void }) {
             href={`/store#${perk.category}`}
             onClick={onClose}
           >
-            Get {perk.label} in the store
+            {perk.category === "gift-cards" ? "Gift card information" : perk.category === "supporter" ? "Compare ranks" : `Get ${perk.label} in the store`}
           </Link>
           <button type="button" className="mc-button mc-button--ghost" onClick={onClose}>
             Close

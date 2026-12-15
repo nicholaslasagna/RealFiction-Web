@@ -272,7 +272,7 @@ public final class RewardPoller {
     // they never run economy commands for a non-real player. Acked as failed so
     // the row is settled and not retried.
     String username = reward.minecraftUsername();
-    if (username != null && config.skipUsernames().contains(username.toLowerCase(Locale.ROOT))) {
+    if ("vote".equalsIgnoreCase(reward.source) && username != null && config.skipUsernames().contains(username.toLowerCase(Locale.ROOT))) {
       logger.info("Skipped test/placeholder vote for username '" + username + "' (configured skip).");
       return CompletableFuture.completedFuture(
           RewardDeliveryResult.failed(reward.id, "Skipped configured test username: " + username));

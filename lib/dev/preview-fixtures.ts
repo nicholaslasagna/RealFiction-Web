@@ -216,7 +216,7 @@ export const PREVIEW_STATES = {
   "active-realvip": {
     surface: "store",
     title: "Active RealVIP",
-    note: "An existing rank stays active while new sales are paused.",
+    note: "RealVIP is active. RealSupporter remains available separately.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
     entitlements: [{ productId: "realvip", expiresAt: SEP_2099 }]
@@ -225,7 +225,7 @@ export const PREVIEW_STATES = {
   "active-realsupporter": {
     surface: "store",
     title: "Active RealSupporter",
-    note: "RealSupporter is active. Neither rank can be purchased.",
+    note: "RealSupporter is active. RealVIP remains available separately.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
     entitlements: [{ productId: "realsupporter", expiresAt: SEP_2099 }]
@@ -243,7 +243,7 @@ export const PREVIEW_STATES = {
   "expired-realvip": {
     surface: "store",
     title: "Expired RealVIP",
-    note: "A lapsed rank stays unavailable while new sales are paused.",
+    note: "RealVIP has expired and a new term can be purchased.",
     signedIn: true,
     linkedUsername: "LittleNicholas",
     entitlements: [{ productId: "realvip", expiresAt: LAST_MONTH }]

@@ -4,16 +4,47 @@ A working Checkout page alone does not prove payment delivery. Verify the databa
 the live Stripe destination, the Worker and RealCore before announcing sales.
 Use [Stripe setup](STRIPE_SETUP.md) for the event list and failure handling.
 
+## Lobby setup for timed ranks
+
+1. Check for existing groups or assignments before using either name. Create
+   two independent groups in the shared LuckPerms store. Each should have a
+   single permanent, global, true permission. The group membership itself
+   always expires. Do not inherit an old group or grant an operator wildcard.
+
+   | Group | Permission |
+   | --- | --- |
+   | `realvip` | `realfiction.rank.realvip` |
+   | `realsupporter` | `realfiction.rank.realsupporter` |
+
+2. On Lobby1 (`lobby-1`), merge the [six options](../realcore/examples/lobby-rank-effects.yml)
+   into the existing RealCore config. Preserve other options and player selections.
+   Use the tested RealCore rank build with lobby, cosmetics and rewards enabled.
+   Verify both groups after restart and check `rf rewards status`.
+3. Apply `20261215212652_timed_rank_lobby_delivery.sql` before enabling the storefront.
+   The queue sends rank actions only to Lobby1. The poller supplies the original
+   entitlement expiry to LuckPerms, including after a link change. A detached
+   account keeps its website entitlement until expiration and can link again.
+   Review any failed rank action before retrying. Never grant a permanent group
+   as a workaround.
+4. To pause sales, revert the website release or deactivate only the eight term
+   SKUs. Keep the rank consumer, database routes, permissions and effects in
+   service for purchases, refunds and relinks until the last term is resolved.
+   Do not restore a previous database snapshot over later transactions.
+
 ## 1. Verify which purchases are supported
 
 - Sign in with a verified email address and exactly one verified Minecraft link.
   Ordinary purchases use the linked account name and UUID, including the Floodgate
   prefix for Bedrock. The checkout endpoint refuses username gifts and alternate
   recipients. Check that both Java and Bedrock accounts receive their own rewards.
-- New **RealVIP and RealSupporter rank purchases are paused** until their group
-  grants are verified. Leave historical orders and entitlements intact. Only
-  products mapped in `lib/store/catalog.ts` with matching database prices,
-  durations and permission metadata can start a new game-item purchase.
+- RealVIP and RealSupporter are independent ranks. Verify each dedicated
+  LuckPerms group before selling it. RealVIP uses `realvip` for Rose Aura and
+  Stardust Trail. RealSupporter uses `realsupporter` for Aurora Aura, Ember Aura,
+  Comet Trail and Enchanted Trail. Check the account badge and equip one aura
+  and one trail in the lobby with `/cosmetics`. Test each rank separately and
+  together, including expiration and reversal of one while retaining the other.
+  Preserve unrelated groups, orders and entitlements. Verify database prices,
+  durations and the exact group or permission against `lib/store/catalog.ts`.
 - Sell one term per product family, quantity one. Terms run 30, 90, 180 or 365
   days with a single charge. Active or unresolved access for the same buyer or
   player blocks another purchase in that family. Resume the existing checkout
@@ -63,7 +94,7 @@ nine events against that environment's `/api/webhooks/stripe` path.
    deliveries, a temporary database failure plus retry, an expired checkout,
    a failed delayed payment, a full refund and a partial refund. Check that
    access, credit and notifications change only once.
-4. Verify disabled ranks, username gifts, missing or ambiguous links, repeated
+4. Verify unmatched rank grants, username gifts, missing or ambiguous links, repeated
    products and overlapping active terms are rejected before payment.
 5. Run the project tests and type checks. Verify webhook delivery independently
    of scheduled reconciliation, which can also recover a paid order.

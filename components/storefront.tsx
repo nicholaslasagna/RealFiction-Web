@@ -20,7 +20,7 @@ import {
   storeProducts,
   type ProductCategory
 } from "@/lib/data"
-import { DURATION_LABEL, findPrice } from "@/lib/store/catalog"
+import { DURATION_LABEL, findPrice, STORE_SECTIONS } from "@/lib/store/catalog"
 import { computeCreditApplication, STRIPE_USD_MINIMUM_CENTS } from "@/lib/store-credit"
 import { TERM_DAYS, type EntitlementView } from "@/lib/store/access-view"
 import { ProductCard } from "@/components/store/product-card"
@@ -139,8 +139,7 @@ export function Storefront({
           id: c.id,
           products: c.id === "gift-cards" ? [] : storeProducts.filter((p) => p.category === c.id)
         }))
-        .filter((s) => s.products.length > 0 || s.id === "gift-cards")
-        .sort((a, b) => Number(a.id === "supporter") - Number(b.id === "supporter")),
+        .filter((s) => s.products.length > 0 || s.id === "gift-cards"),
     [category]
   )
 
@@ -327,6 +326,7 @@ export function Storefront({
             return (
               <button
                 key={item.id}
+                aria-pressed={active}
                 className={cn(
                   "inline-flex h-11 shrink-0 items-center gap-2 rounded-md border px-4 text-sm font-bold transition",
                   active
@@ -360,7 +360,7 @@ export function Storefront({
               : section.products.length
 
             return (
-              <section key={section.meta.id} className="space-y-4">
+              <section key={section.meta.id} id={section.meta.id} className="scroll-mt-24 space-y-4">
                 <div className="flex items-center gap-2.5">
                   <span className="rounded-md border border-amber-200/20 bg-black/30 p-2">
                     <SectionIcon className="h-4 w-4 text-amber-200" />
@@ -371,6 +371,11 @@ export function Storefront({
                   </span>
                 </div>
 
+                {section.id === "supporter" ? (
+                  <p className="max-w-prose text-sm leading-6 text-muted-foreground">
+                    {STORE_SECTIONS.find((item) => item.id === "supporter")?.blurb}
+                  </p>
+                ) : null}
                 {isGiftCards && giftCardsEnabled ? (
                   // Only reachable when the SERVER has confirmed every gate:
                   // feature flag, crypto keys, email configuration, and the
@@ -459,7 +464,7 @@ export function Storefront({
             <div className="grid gap-3">
               {cartLines.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-amber-200/18 bg-black/18 p-5 text-sm text-muted-foreground">
-                  Add cosmetics, particles, pets, username colors, or lobby perks.
+                  Choose a rank, a cosmetic or a lobby perk, then add a term to your cart.
                 </div>
               ) : (
                 cartLines.map((item) => (
