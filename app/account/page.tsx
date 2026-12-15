@@ -143,7 +143,7 @@ function formatDate(value: string | null) {
 function rewardLabel(status: string) {
   const labels: Record<string, string> = {
     pending: "Queued for delivery",
-    processing: "Waiting for player login",
+    processing: "Delivering",
     delivered: "Delivered",
     failed: "Needs help",
     cancelled: "Cancelled"
@@ -221,7 +221,7 @@ function rewardTitle(row: RewardRow) {
 function rewardDetail(row: RewardRow) {
   const amount = voteRewardAmounts[row.reward_key]
   if (amount) {
-    return `Earned $${amount}`
+    return row.status === "delivered" ? `Earned $${amount}` : `$${amount} in-game reward`
   }
 
   return row.payload?.description ?? formatDate(row.created_at)

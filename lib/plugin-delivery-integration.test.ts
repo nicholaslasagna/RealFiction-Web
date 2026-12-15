@@ -52,29 +52,50 @@ async function post(route: (request: Request) => Promise<Response>, path: string
   return response.json()
 }
 
-test("one vote and one targeted store reward survive retry, claim and duplicate acknowledgement", async () => {
+test("only Lobby1 can claim votes, the five-vote bonus and its targeted store reward across retries", async () => {
+  const lobby = { serverId: "lobby-1", serverGroup: "lobby" }
+  const arcade = { serverId: "arcade-1", serverGroup: "arcade" }
+  const claimFor = (backend: typeof lobby) => post(poll, "/api/plugin/rewards/poll", backend, backend.serverId)
   sql(DB, `
-    insert into public.vote_sites(slug, name, url) values ('test-site', 'Fixture', 'https://fixture.invalid');
     insert into public.reward_queue(source, reward_key, idempotency_key, minecraft_username, target_server_id)
-      values ('store', 'fixture.order', 'fixture.order.1', 'TestPlayer', 'test-lobby')
+      values ('store', 'fixture.order', 'fixture.order.1', 'TestPlayer', 'lobby-1')
   `)
-  const event = { site: "test-site", minecraftUsername: "TestPlayer", voteToken: randomUUID() }
-  const initial = await post(vote, "/api/vote", event, "test-velocity")
-  const repeat = await post(vote, "/api/vote", event, "test-velocity")
-  assert.equal(initial.rewardQueued, true)
-  assert.equal(repeat.voteId, initial.voteId)
-  assert.equal(repeat.duplicate, true)
-  const claim = await post(poll, "/api/plugin/rewards/poll", server)
-  assert.equal(claim.server.id, server.serverId)
-  assert.deepEqual(claim.rewards.map((r: { source: string }) => r.source).sort(), ["store", "vote"])
-  assert.deepEqual((await post(poll, "/api/plugin/rewards/poll", server)).rewards, [])
+  const sites = ["MinecraftServers.org", "PlanetMinecraft", "Minecraft-MP", "mclist.io", "CurseForge"]
+  const events = sites.map(site => ({
+    site, minecraftUsername: "TestPlayer", voteToken: randomUUID(), votedAt: "2026-12-15T12:00:00Z"
+  }))
+  const submit = (event: (typeof events)[number]) => post(vote, "/api/vote", event, "test-velocity")
+  for (const [index, event] of events.entries()) {
+    const initial = await submit(event)
+    assert.equal(initial.rewardQueued, true)
+    assert.equal(initial.streak.monthly, index + 1)
+    assert.equal(initial.milestoneQueued, index === 4)
+    const repeat = await submit(event)
+    assert.equal(repeat.voteId, initial.voteId)
+    assert.equal(repeat.duplicate, true)
+  }
+
+  // The wrong backend can poll first, even when a milestone is due.
+  assert.deepEqual((await claimFor(arcade)).rewards, [])
+  const claim = await claimFor(lobby)
+  assert.equal(claim.server.id, lobby.serverId)
+  assert.deepEqual(claim.rewards.map((r: { source: string, rewardKey: string }) => r.source + ":" + r.rewardKey).sort(), [
+    "store:fixture.order", "vote:vote.milestone.5", ...Array(5).fill("vote:vote.standard")
+  ])
+  assert.deepEqual((await claimFor(lobby)).rewards, [])
   const deliveries = claim.rewards.map((r: { id: string }) => ({ rewardId: r.id, status: "delivered" }))
   for (const duplicate of [false, true]) {
-    const result = await post(ack, "/api/plugin/rewards/ack", { serverId: server.serverId, deliveries })
+    const result = await post(ack, "/api/plugin/rewards/ack", { serverId: lobby.serverId, deliveries }, lobby.serverId)
     assert.equal(result.accepted, true)
-    assert.deepEqual(result.results.map((r: { duplicate: boolean }) => r.duplicate), [duplicate, duplicate])
+    assert.deepEqual(result.results.map((r: { duplicate: boolean }) => r.duplicate), Array(7).fill(duplicate))
   }
-  assert.equal(sql(DB, "select count(*) from public.reward_queue where status='delivered' and attempts=1"), "2")
+
+  // A late bridge retry must leave both the vote and its paid bonus settled.
+  assert.equal((await submit(events[4])).duplicate, true)
+  assert.deepEqual((await claimFor(lobby)).rewards, [])
+  assert.equal(sql(DB, "select count(*) from public.votes where minecraft_username='TestPlayer'"), "5")
+  assert.equal(sql(DB, "select monthly_votes from public.vote_streaks where minecraft_username='TestPlayer'"), "5")
+  assert.equal(sql(DB, "select count(*) from public.reward_queue where status='delivered' and attempts=1"), "7")
 })
 
 test("parkour credit and Vault write commit once through original and split batch retries", async () => {

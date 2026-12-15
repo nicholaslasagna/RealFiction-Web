@@ -1,7 +1,7 @@
 -- Disposable database only. Inject failures at the normal and milestone writes.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(31);
 
 select ok(not has_function_privilege('anon',
   'public.record_vote_with_rewards(uuid,text,text,text,text,timestamptz)', 'execute'), 'no anonymous votes');
@@ -73,6 +73,29 @@ select is((select array_agg((payload->>'milestone')::int order by (payload->>'mi
   array[5,15,30,75], 'one of each monthly milestone');
 select is((select count(*) from public.vote_rewards r join public.votes v on v.id = r.vote_id
   where v.minecraft_username = 'Rf_Atomic'), 75::bigint, 'all standard rewards recorded exactly once');
+
+select is((select count(*) from public.reward_queue where minecraft_username = 'Rf_Atomic'
+  and status = 'pending' and target_server_id = 'lobby-1'), 79::bigint, 'all standards and milestones target Lobby1');
+select is((select count(*) from public.poll_reward_queue('arcade-1', 'arcade', 100)
+  where minecraft_username = 'Rf_Atomic'), 0::bigint, 'Arcade cannot steal a single vote');
+select is((select count(*) from public.poll_reward_queue('lobby-1', 'lobby', 100)
+  where minecraft_username = 'Rf_Atomic'), 79::bigint, 'Lobby1 claims all 75 votes and four milestones');
+
+update public.reward_queue set processing_at = now() - interval '6 minutes'
+where minecraft_username = 'Rf_Atomic' and reward_key = 'vote.milestone.5';
+select is((select count(*) from public.poll_reward_queue('arcade-1', 'arcade', 100)
+  where minecraft_username = 'Rf_Atomic'), 0::bigint, 'stale lease stays on Lobby1');
+select is((select count(*) from public.poll_reward_queue('lobby-1', 'lobby', 100)
+  where minecraft_username = 'Rf_Atomic' and attempts = 2), 1::bigint, 'Lobby1 can recover the stale milestone');
+update public.reward_queue set status = 'pending', target_server_id = null, claimed_by_server = null,
+  claimed_at = null, processing_at = null
+where minecraft_username = 'Rf_Atomic' and reward_key = 'vote.milestone.5';
+select is((select target_server_id from public.reward_queue where minecraft_username = 'Rf_Atomic'
+  and reward_key = 'vote.milestone.5'), 'lobby-1', 'manual retry remains pinned');
+insert into public.reward_queue(source, reward_key, idempotency_key, minecraft_username)
+values ('store', 'fixture.item', 'fixture.untargeted', 'Rf_Store');
+select is((select count(*) from public.poll_reward_queue('arcade-1', 'arcade', 100)
+  where minecraft_username = 'Rf_Store'), 1::bigint, 'unrelated global items remain claimable on Arcade');
 
 insert into public.votes(site_id, minecraft_username, provider_event_id)
 values ('a0000000-0000-4000-8000-000000000001', 'Rf_Legacy', 'legacy-gap');
