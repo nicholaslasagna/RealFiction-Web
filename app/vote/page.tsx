@@ -107,7 +107,7 @@ export default async function VotePage() {
       <div className="relative overflow-hidden border-b border-amber-200/10 py-12 md:py-16">
         <Image
           alt="RealFiction voting hub"
-          src="/images/tournaments.png"
+          src="/images/tournaments.webp"
           fill
           priority
           className="-z-20 object-cover opacity-34 blur-[1px]"

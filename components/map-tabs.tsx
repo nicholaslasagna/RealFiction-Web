@@ -11,13 +11,13 @@ import { cn } from "@/lib/utils"
 
 const mapBackdrops: Record<string, string> = {
   "https://map.realfiction.live": "/images/creative.png",
-  "https://map2.realfiction.live": "/images/hero2.png",
-  "https://map.realanarchy.live": "/images/bedwars.png"
+  "https://map2.realfiction.live": "/images/hero2.webp",
+  "https://map.realanarchy.live": "/images/bedwars.webp"
 }
 
 export function MapTabs() {
   const [active, setActive] = useState(mapEndpoints[0])
-  const backdrop = mapBackdrops[active.url] ?? "/images/hero1.png"
+  const backdrop = mapBackdrops[active.url] ?? "/images/hero1.webp"
   const host = active.url.replace(/^https?:\/\//, "")
 
   return (

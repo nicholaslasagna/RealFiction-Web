@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
+
+import { ServerAddresses } from "@/components/server-addresses"
 
 /**
  * Choose Your Adventure grid — click a card to open a short description
@@ -23,25 +25,6 @@ export function HomeAdventureGrid({ adventures }: { adventures: Adventure[] }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null)
 
   const close = useCallback(() => setOpenIndex(null), [])
-
-  useEffect(() => {
-    if (openIndex === null) return
-
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpenIndex(null)
-      }
-    }
-    document.addEventListener("keydown", onKey)
-    // Lock body scroll while the modal is open.
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = "hidden"
-
-    return () => {
-      document.removeEventListener("keydown", onKey)
-      document.body.style.overflow = previousOverflow
-    }
-  }, [openIndex])
 
   const active = openIndex !== null ? adventures[openIndex] : null
 
@@ -82,30 +65,35 @@ function AdventureModal({
   adventure: Adventure
   onClose: () => void
 }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    const previousOverflow = document.body.style.overflow
+    const trigger = document.activeElement
+    node.showModal()
+    node.querySelector("button")?.focus({ preventScroll: true })
+    document.body.style.overflow = "hidden"
+    return () => {
+      node.close()
+      document.body.style.overflow = previousOverflow
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+    }
+  }, [])
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialog}
       aria-labelledby="adventure-modal-title"
+      onCancel={onClose}
       onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 200,
-        display: "grid",
-        placeItems: "center",
-        background: "rgba(0, 6, 14, 0.78)",
-        backdropFilter: "blur(4px)",
-        padding: 20,
-        animation: "rfFadeBackdrop 180ms ease"
-      }}
+      className="m-auto max-h-none max-w-none border-0 bg-transparent p-0 text-white backdrop:bg-black/75"
     >
       <div
         onClick={(event) => event.stopPropagation()}
         className="minecraft-panel"
         style={{
-          width: "min(560px, 100%)",
-          maxHeight: "calc(100vh - 40px)",
+          width: "min(560px, 100vw - 24px)",
+          maxHeight: "calc(100dvh - 24px)",
           overflowY: "auto",
           padding: 0,
           animation: "rfFadeUp 220ms ease",
@@ -117,7 +105,8 @@ function AdventureModal({
         <div
           style={{
             position: "relative",
-            aspectRatio: "16 / 9",
+            height: "min(43vw, 29dvh, 290px)",
+            minHeight: 80,
             backgroundImage: `url(${adventure.bg})`,
             backgroundSize: "cover",
             backgroundPosition: "center"
@@ -139,14 +128,15 @@ function AdventureModal({
               position: "absolute",
               top: 12,
               right: 12,
-              padding: "6px 10px"
+              padding: "10px 14px",
+              backgroundColor: "var(--navy-deep)"
             }}
           >
             Close
           </button>
         </div>
 
-        <div style={{ padding: "22px 24px 24px" }}>
+        <div style={{ padding: "18px clamp(8px, 3vw, 24px) 22px" }}>
           <div
             className="newsbox-tag"
             style={{ marginBottom: 6 }}
@@ -177,31 +167,21 @@ function AdventureModal({
             {adventure.long ?? adventure.body}
           </p>
 
-          <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
-            <p
-              style={{
-                margin: 0,
-                fontSize: 12,
-                color: "var(--text-mute)",
-                fontFamily: "rf-light, sans-serif"
-              }}
-            >
-              Connect at <span style={{ color: "var(--gold)", fontFamily: "rf-mc, monospace" }}>realfiction.live</span> and pick this mode from the Lobby compass.
-            </p>
-          </div>
+          <p style={{ marginBlock: 16, fontSize: 15, color: "white" }}>
+            {adventure.name === "Factions"
+              ? "In the lobby, open Game Menu in your first hotbar slot and choose Factions."
+              : "Open Game Menu in your first hotbar slot to see the available games."}
+          </p>
+          <ServerAddresses />
         </div>
       </div>
 
       <style>{`
-        @keyframes rfFadeBackdrop {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
         @keyframes rfFadeUp {
           from { opacity: 0; transform: translateY(8px) scale(0.985); }
           to { opacity: 1; transform: translateY(0) scale(1); }
         }
       `}</style>
-    </div>
+    </dialog>
   )
 }

@@ -1,7 +1,7 @@
 import Image from "next/image"
 import Link from "next/link"
+import { ChevronDown } from "lucide-react"
 
-import { CopyServerButton } from "@/components/copy-server-button"
 import { HomeAdventureGrid } from "@/components/home-adventure-grid"
 import { HomeDiscordCard } from "@/components/home-discord-card"
 import { HomeLiveMaps } from "@/components/home-live-maps"
@@ -9,6 +9,7 @@ import { HomeNetworkInNumbers } from "@/components/home-network-in-numbers"
 import { HomePerksBand } from "@/components/home-perks-band"
 import { HomeVoteStreak } from "@/components/home-vote-streak"
 import { LivePlayerCount } from "@/components/live-player-count"
+import { ServerAddresses } from "@/components/server-addresses"
 
 /* ============================================================
    Inline icons — match the mockup's minimal SVG glyphs
@@ -32,7 +33,7 @@ const ADVENTURES = [
   {
     name: "SMP",
     tag: "Community survival",
-    bg: "/images/hero2.png",
+    bg: "/images/hero2.webp",
     body: "Long-term survival with player economies, community builds, and fair progression.",
     long:
       "RealFiction SMP is our flagship long-term survival world. Build wherever you like, claim land, run shops, trade with the player economy, and join community projects without anyone ever buying their way to the top. Hostile mobs, full Vanilla+ progression, and seasonal events keep things alive."
@@ -40,10 +41,10 @@ const ADVENTURES = [
   {
     name: "Factions",
     tag: "Seasonal conflict",
-    bg: "/images/hero1.png",
+    bg: "/images/hero1.webp",
     body: "Territory, alliances, base defense, and seasonal competition without paid power.",
     long:
-      "Form a faction, fight for territory, raid rivals, and defend your base across a fresh seasonal map. Every season starts on equal footing — no purchased kits, no pay-to-win gear, just smart base design, alliances, and grit."
+      "Would you put your base on the hill where you can spot a rival coming, or hide it in the valley? Find a crew, claim territory and decide which neighbors you want as allies."
   },
   {
     name: "Arcade",
@@ -56,7 +57,7 @@ const ADVENTURES = [
   {
     name: "BedWars",
     tag: "Competitive arcade",
-    bg: "/images/bedwars.png",
+    bg: "/images/bedwars.webp",
     body: "Fast team rounds, clean matchmaking, cosmetics, and tournament-ready stats.",
     long:
       "Classic BedWars with clean matchmaking and tournament-grade stats. Defend your bed, raid your enemies, and climb the rotation ladder. Solo, duos, and squads queues — cosmetics earned in-game or via the supporter store."
@@ -64,7 +65,7 @@ const ADVENTURES = [
   {
     name: "Murder Mystery",
     tag: "Party mode",
-    bg: "/images/hero2.png",
+    bg: "/images/hero2.webp",
     body: "Social deduction, lobby parties, clean progression, and profile-level rewards.",
     long:
       "Social deduction in a curated party-mode lobby. One murderer, one detective, a roomful of innocents, and a steady drip of profile-level rewards. Great for groups jumping between modes."
@@ -72,7 +73,7 @@ const ADVENTURES = [
   {
     name: "Tournaments",
     tag: "Live events",
-    bg: "/images/tournaments.png",
+    bg: "/images/tournaments.webp",
     body: "Scheduled events, live brackets, rewards, and a fair competitive ruleset.",
     long:
       "Scheduled live events with public brackets and a fair competitive ruleset. Sign up for BedWars duos, parkour cups, faction wars, or themed seasonal showdowns. Prize pools are cosmetic + in-game economy — never advantages."
@@ -86,11 +87,7 @@ export default function HomePage() {
     <>
       {/* ─── HERO ──────────────────────────────────────────── */}
       <section className="hero">
-        <div
-          className="hero-bg"
-          style={{ backgroundImage: "url(/images/hero1.png)" }}
-          aria-hidden
-        />
+        <div className="hero-bg" aria-hidden />
         <div className="hero-bg-overlay" aria-hidden />
 
         <div className="hero-content">
@@ -100,21 +97,30 @@ export default function HomePage() {
             alt="RealFiction"
             width={420}
             height={420}
-            priority
+            preload
             unoptimized
           />
 
           <LivePlayerCount />
 
           <h1>Welcome to RealFiction</h1>
-          <p className="ip">realfiction.live</p>
-          <p className="ip2">Bedrock: bedrock.realfiction.live · Port 19132 (Default)</p>
-
-          <div className="hero-actions">
-            <CopyServerButton value="realfiction.live" label="Copy Java IP" />
-            <a className="mc-button mc-button--discord" href="https://discord.com/invite/JkPpmzn">
-              <DiscordIcon /> Join Our Discord
-            </a>
+          <div id="join">
+            <ServerAddresses />
+            <div className="hero-actions">
+              <details>
+                <summary className="mc-button">
+                  How to join <ChevronDown size={16} aria-hidden />
+                </summary>
+                <div className="join-steps">
+                  <p><strong>Java</strong> — Open Multiplayer → Add Server. Paste the Java address, select Done and join RealFiction.</p>
+                  <p><strong>Bedrock</strong> — Open Play → Servers → Add Server where available. Name it RealFiction, paste the Bedrock address and enter 19132 in the port field.</p>
+                  <p><strong>In the lobby</strong> — Open Game Menu in your first hotbar slot and choose your game. You can also type <code>/rf menu</code> in the lobby.</p>
+                </div>
+              </details>
+              <a className="mc-button mc-button--discord" href="https://discord.com/invite/JkPpmzn">
+                <DiscordIcon /> Join Discord
+              </a>
+            </div>
           </div>
         </div>
       </section>
@@ -177,7 +183,7 @@ export default function HomePage() {
         <div className="cta-banner">
           <div
             className="cta-bg"
-            style={{ backgroundImage: "url(/images/hero2.png)" }}
+            style={{ backgroundImage: "url(/images/hero2.webp)" }}
             aria-hidden
           />
           <div className="cta-overlay" aria-hidden />

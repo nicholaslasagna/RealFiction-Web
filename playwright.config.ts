@@ -59,7 +59,7 @@ export default defineConfig({
   projects: [
     {
       name: "gift-cards-disabled",
-      testMatch: /disabled\.spec\.ts/,
+      testMatch: /(disabled|join)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${DISABLED_PORT}` }
     },
     {

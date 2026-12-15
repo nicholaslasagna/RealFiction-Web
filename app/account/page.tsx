@@ -395,7 +395,7 @@ export default async function AccountPage() {
         <Image
           alt=""
           aria-hidden="true"
-          src="/images/hero2.png"
+          src="/images/hero2.webp"
           fill
           priority
           className="scale-105 object-cover opacity-44 blur-[2px]"

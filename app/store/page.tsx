@@ -45,7 +45,7 @@ export default async function StorePage() {
       <div className="relative overflow-hidden border-b border-amber-200/10 py-16 md:py-20">
         <Image
           alt="RealFiction store"
-          src="/images/hero1.png"
+          src="/images/hero1.webp"
           fill
           priority
           className="-z-20 object-cover opacity-32 blur-[1px]"

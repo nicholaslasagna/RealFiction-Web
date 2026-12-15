@@ -3,9 +3,9 @@
 import { useState } from "react"
 
 const MAP_TABS = [
-  { id: "smp", name: "SMP", url: "map.realfiction.live", bg: "/images/hero1.png" },
-  { id: "fac", name: "Factions", url: "map2.realfiction.live", bg: "/images/tournaments.png" },
-  { id: "ana", name: "Anarchy", url: "map.realanarchy.live", bg: "/images/hero2.png" }
+  { id: "smp", name: "SMP", url: "map.realfiction.live", bg: "/images/hero1.webp" },
+  { id: "fac", name: "Factions", url: "map2.realfiction.live", bg: "/images/tournaments.webp" },
+  { id: "ana", name: "Anarchy", url: "map.realanarchy.live", bg: "/images/hero2.webp" }
 ] as const
 
 type TabId = (typeof MAP_TABS)[number]["id"]
@@ -18,7 +18,7 @@ export function HomeLiveMaps() {
     <section className="section-tinted">
       <h2 className="section-title">Live Maps</h2>
       <p className="section-kicker">
-        Browse every public RealFiction world from above. Live BlueMap renders update with every save.
+        Choose a world and open its map to explore from above.
       </p>
 
       <div className="rf-tabs">
@@ -26,6 +26,7 @@ export function HomeLiveMaps() {
           <button
             key={t.id}
             type="button"
+            aria-pressed={tab.id === t.id}
             className={`rf-tab ${t.id === active ? "active" : ""}`}
             onClick={() => setActive(t.id)}
           >
@@ -38,9 +39,9 @@ export function HomeLiveMaps() {
         {/* No pin overlay. Five pins used to sit at fixed percentages here,
             unchanged across all three tabs — so they marked nothing, and on a
             live-render preview they read as real locations. */}
-        <div className="shot" style={{ backgroundImage: `url(${tab.bg})` }}>
-          <div className="label">{tab.url} · live render</div>
-        </div>
+        <a href={`https://${tab.url}`} className="shot" style={{ display: "block", backgroundImage: `url(${tab.bg})` }}>
+          <div className="label">{tab.name} · Open live map ↗</div>
+        </a>
       </div>
 
       <div

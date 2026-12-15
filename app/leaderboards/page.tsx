@@ -17,7 +17,7 @@ export default function LeaderboardsPage() {
       <div className="relative overflow-hidden border-b border-amber-200/10 py-16 md:py-20">
         <Image
           alt="RealFiction leaderboards"
-          src="/images/tournaments.png"
+          src="/images/tournaments.webp"
           fill
           priority
           className="-z-20 object-cover opacity-30 blur-[1px]"
