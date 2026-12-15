@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic"
 type VoteStreak = { current_streak: number; monthly_votes: number; last_vote_at: string | null } | null
 type VoteReadiness =
   | { state: "signed-out" | "unlinked" | "unavailable" }
-  | { state: "linked"; readyBySlug: Record<string, number>; streak: VoteStreak }
+  | { state: "linked"; username: string | null; readyBySlug: Record<string, number>; streak: VoteStreak }
 
 async function getVoteReadiness(now: Date): Promise<VoteReadiness> {
   try {
@@ -31,7 +31,7 @@ async function getVoteReadiness(now: Date): Promise<VoteReadiness> {
     const supabase = getSupabaseServiceRoleClient()
     const { data: link, error: linkError } = await supabase
       .from("minecraft_account_links")
-      .select("minecraft_uuid")
+      .select("minecraft_uuid,minecraft_username")
       .eq("user_id", user.id)
       .eq("status", "verified")
       .order("verified_at", { ascending: false })
@@ -75,7 +75,7 @@ async function getVoteReadiness(now: Date): Promise<VoteReadiness> {
       readyBySlug[slug] = readyAt
     }
 
-    return { state: "linked", readyBySlug, streak: streak.data }
+    return { state: "linked", username: link.minecraft_username, readyBySlug, streak: streak.data }
   } catch {
     return { state: "unavailable" }
   }
@@ -165,7 +165,19 @@ export default async function VotePage() {
                 </Link>{" "}
                 before voting so your rewards reach the right player.
               </p>
-            ) : null}
+            ) : (
+              <p className="mb-5 text-sm leading-6 text-muted-foreground">
+                {readiness.username ? (
+                  <>
+                    Vote as{" "}
+                    <bdi className="select-all break-all font-mono font-semibold text-amber-100">{readiness.username}</bdi>.
+                  </>
+                ) : (
+                  <>Use your linked Minecraft username.</>
+                )}{" "}
+                Check the name on each site before you vote.
+              </p>
+            )}
 
             {available.length > 0 ? (
               <>

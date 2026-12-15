@@ -183,6 +183,18 @@ test("personal queries are owner-scoped even when staff can read the network", (
   assert.match(settings, /await getLinks\(user\.id\)/)
 })
 
+test("voting shows the verified player's name without putting it in provider links", () => {
+  const vote = read("app/vote/page.tsx")
+  const link = vote.slice(vote.indexOf('.from("minecraft_account_links")'), vote.indexOf(".maybeSingle()"))
+  assert.ok(link.includes('.select("minecraft_uuid,minecraft_username")'))
+  assert.ok(link.includes('.eq("user_id", user.id)'))
+  assert.ok(link.includes('.eq("status", "verified")'))
+  assert.ok(vote.includes("username: link.minecraft_username"))
+  assert.ok(vote.includes("{readiness.username}</bdi>"))
+  assert.equal(vote.match(/href=\{site\.href\}/g)?.length, 2)
+  assert.ok(read("lib/data.ts").includes('href: "https://minecraft-server-list.com/server/501080/#vote"'))
+})
+
 test("account votes separate lifetime, best and the active linked player's UTC month", async () => {
   const { accountVotes } = await import("./account-votes.ts")
   const now = new Date("2026-12-15T23:00:00Z")
