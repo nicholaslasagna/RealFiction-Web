@@ -26,6 +26,15 @@ final class CosmeticsPermissions {
     return player.hasPermission(permission);
   }
 
+  static boolean hasUnlockedOptions(Permissible player, CosmeticCategory category, CosmeticsConfig config) {
+    CosmeticsConfig.CategorySettings settings = config.categories().get(category);
+    if (settings == null || !settings.enabled()) return false;
+    if (category == CosmeticCategory.PARTICLES || category == CosmeticCategory.TRAILS) {
+      return config.options(category).stream().anyMatch(option -> !option.placeholder() && canUseOption(player, option));
+    }
+    return canUseCategory(player, category, settings);
+  }
+
   static boolean canUseOption(Permissible player, CosmeticOption option) {
     if (player == null || option == null) {
       return false;

@@ -77,7 +77,7 @@ test("every card renders the one-time-payment disclosure", () => {
 })
 
 test("paused or active items have no purchase controls and sellable cards show actual days", () => {
-  assert.match(productCard, /held \|\| !deliveryPermission/)
+  assert.match(productCard, /held \|\| \(!deliveryPermission\(product\.id\) && !deliveryGroup\(product\.id\)\)/)
   assert.match(productCard, /Already active/)
   assert.match(productCard, /Sales paused/)
   assert.match(productCard, /TERM_DAYS\[selected\.months\]/)

@@ -9,7 +9,9 @@ import java.util.concurrent.CompletableFuture;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.model.data.DataMutateResult;
+import net.luckperms.api.model.group.Group;
 import net.luckperms.api.model.user.User;
+import net.luckperms.api.node.types.WeightNode;
 import net.luckperms.api.node.Node;
 import net.luckperms.api.node.NodeType;
 import net.luckperms.api.node.types.InheritanceNode;
@@ -31,6 +33,11 @@ public final class LuckPermsApiService implements LuckPermsService {
     }
   }
 
+  LuckPermsApiService(Plugin plugin, LuckPerms luckPerms) {
+    this.plugin = plugin;
+    this.luckPerms = luckPerms;
+  }
+
   @Override
   public boolean available() {
     return luckPerms != null;
@@ -42,6 +49,9 @@ public final class LuckPermsApiService implements LuckPermsService {
       return CompletableFuture.failedFuture(new IllegalStateException("LuckPerms is not available."));
     }
 
+    if (TimedRank.matches(reward)) {
+      return CompletableFuture.failedFuture(new IllegalArgumentException("Rank requires verified delivery."));
+    }
     UUID uuid = parseUuid(reward.minecraftUuid());
     if (uuid == null) {
       return CompletableFuture.failedFuture(new IllegalArgumentException("Reward target is missing a valid Minecraft UUID."));
@@ -90,6 +100,64 @@ public final class LuckPermsApiService implements LuckPermsService {
 
       return luckPerms.getUserManager().saveUser(user);
     });
+  }
+
+  @Override
+  public CompletableFuture<Boolean> applyRank(TimedRank rank) {
+    if (luckPerms == null) {
+      return CompletableFuture.failedFuture(new IllegalStateException("LuckPerms is not available."));
+    }
+    if (rank.revoke()) return updateRank(rank);
+    if (!rank.expiry().isAfter(Instant.now())) return CompletableFuture.completedFuture(false);
+    return luckPerms.getGroupManager().loadGroup(rank.group()).thenCompose(found -> {
+      Group group = found.orElseThrow(() -> new IllegalStateException("Missing paid rank group."));
+      boolean marker = false;
+      for (Node node : group.getNodes()) {
+        if (node instanceof WeightNode) continue;
+        if (!(node instanceof PermissionNode) || !node.getKey().equals(rank.marker()) || !node.getValue()
+            || node.hasExpiry() || !node.getContexts().isEmpty()) {
+          throw new IllegalStateException("Unexpected node on isolated rank group.");
+        }
+        marker = true;
+      }
+      if (!marker) throw new IllegalStateException("Missing paid rank permission.");
+      return updateRank(rank);
+    });
+  }
+
+  private CompletableFuture<Boolean> updateRank(TimedRank rank) {
+    return luckPerms.getUserManager().loadUser(rank.player()).thenCompose(user -> {
+      boolean changed = updateMembership(user, rank);
+      // A previous save may have failed after the in-memory node changed.
+      // Re-save idempotent retries before acknowledging them.
+      return luckPerms.getUserManager().saveUser(user).thenApply(ignored -> changed);
+    });
+  }
+
+  private boolean updateMembership(User user, TimedRank rank) {
+    if (!rank.revoke() && !rank.expiry().isAfter(Instant.now())) return false;
+    for (Node node : user.data().toCollection()) {
+      if (!(node instanceof InheritanceNode parent) || !parent.getGroupName().equals(rank.group())
+          || !parent.getContexts().isEmpty()) continue;
+      if (parent.getValue() && rank.expiry().equals(parent.getExpiry())) {
+        if (!rank.revoke()) return false;
+        // LP remove(node) can ignore exact expiry. Match at mutation time too.
+        user.data().clear(current -> current instanceof InheritanceNode member
+            && member.getGroupName().equals(rank.group()) && member.getContexts().isEmpty()
+            && member.getValue() && rank.expiry().equals(member.getExpiry()));
+        return true;
+      }
+      if (!rank.revoke() && !parent.hasExpired()) {
+        throw new IllegalStateException("Conflicting existing rank membership.");
+      }
+    }
+    if (rank.revoke()) return false;
+    InheritanceNode membership = luckPerms.getNodeBuilderRegistry().forInheritance()
+        .group(rank.group()).expiry(rank.expiry()).build();
+    if (!user.data().add(membership).wasSuccessful()) {
+      throw new IllegalStateException("Could not add timed rank membership.");
+    }
+    return true;
   }
 
   @Override

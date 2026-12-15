@@ -7,9 +7,11 @@ import com.realfiction.realcore.cosmetics.CosmeticEntitlementNotifier;
 import com.realfiction.realcore.economy.VoteRewardLedgerShadowService;
 import com.realfiction.realcore.economy.VoteRewardLedgerWriteService;
 import com.realfiction.realcore.luckperms.LuckPermsService;
+import com.realfiction.realcore.luckperms.TimedRank;
 import com.realfiction.realcore.rewards.ProductPermissionResolver.ResolveResult;
 import com.realfiction.realcore.scheduler.RealCoreScheduler;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -79,10 +81,16 @@ public final class RewardDispatcher {
       return CompletableFuture.completedFuture(RewardDeliveryResult.failed(reward.id, "Reward key is not allowed: " + reward.rewardKey));
     }
 
+    // Handle ranks in one path before ANY permission, command or notification is scheduled.
+    if (TimedRank.matches(reward)) return dispatchRank(reward);
+
     List<CompletableFuture<Void>> tasks = new ArrayList<>();
     List<String> notificationCommands = new ArrayList<>();
     ResolveResult slugMapping = ProductPermissionResolver.resolve(config, reward, logger);
 
+    if (TimedRank.reservedPermission(slugMapping.permission())) {
+      return CompletableFuture.completedFuture(RewardDeliveryResult.failed(reward.id, "Reserved rank mapping."));
+    }
     if (hasLuckPermsPayload(reward)) {
       tasks.add(luckPermsService.apply(reward));
     }
@@ -150,6 +158,32 @@ public final class RewardDispatcher {
           return RewardDeliveryResult.delivered(reward.id);
         })
         .exceptionally(error -> RewardDeliveryResult.failed(reward.id, cleanFailure(error)));
+  }
+
+  private CompletableFuture<RewardDeliveryResult> dispatchRank(RewardPayload reward) {
+    if (!"lobby-1".equals(config.serverId()) || !config.modules().cosmetics()) {
+      return CompletableFuture.completedFuture(RewardDeliveryResult.failed(reward.id, "Rank delivery requires Lobby1 cosmetics."));
+    }
+    Instant now = Instant.now();
+    TimedRank rank;
+    try {
+      rank = TimedRank.parse(reward, now);
+    } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
+      return CompletableFuture.completedFuture(RewardDeliveryResult.failed(reward.id, "Invalid rank entitlement."));
+    }
+    if (!rank.revoke() && !rank.expiry().isAfter(now)) {
+      return CompletableFuture.completedFuture(RewardDeliveryResult.delivered(reward.id));
+    }
+    return luckPermsService.applyRank(rank).thenApply(changed -> {
+      if (changed && entitlementNotifier != null) {
+        try {
+          entitlementNotifier.onPermissionChange(reward, rank.marker(), !rank.revoke());
+        } catch (RuntimeException error) {
+          logger.log(Level.WARNING, "Could not display rank notification.", error);
+        }
+      }
+      return RewardDeliveryResult.delivered(reward.id);
+    }).exceptionally(error -> RewardDeliveryResult.failed(reward.id, cleanFailure(error)));
   }
 
   private boolean hasLuckPermsPayload(RewardPayload reward) {

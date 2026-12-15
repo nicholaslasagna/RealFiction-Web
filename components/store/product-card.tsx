@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardTitle } from "@/components/ui/card"
 import { STORE_BANNER_HEIGHT, STORE_BANNER_WIDTH, type StoreProduct } from "@/lib/data"
 import {
+  deliveryGroup,
   deliveryPermission,
   DURATION_LABEL,
   effectiveMonthlyCents,
@@ -46,9 +47,9 @@ export function ProductCard({
   const catalogProduct = getProduct(product.id)
   const selected = product.prices.find((price) => price.slug === selectedSlug) ?? product.prices[0]
   const access = accessStateFor(product.id, entitlements)
-  const held = access.kind === "active" ||
-    entitlements.some((row) => row.productId === product.id && row.expiresAt === null)
-  if (held || !deliveryPermission(product.id)) {
+  const openEnded = entitlements.some((row) => row.productId === product.id && row.expiresAt === null)
+  const held = access.kind === "active" || openEnded
+  if (held || (!deliveryPermission(product.id) && !deliveryGroup(product.id))) {
     return (
       <Card className="minecraft-card flex flex-col overflow-hidden">
         {product.banner ? (
@@ -58,7 +59,9 @@ export function ProductCard({
         <CardContent className="space-y-3 pt-4">
           <CardTitle className="display-font text-xl">{product.name}</CardTitle>
           <Badge>{held ? "Already active" : "Sales paused"}</Badge>
-          {access.kind !== "none" ? <p className="text-sm">{access.label}</p> : null}
+          {access.kind !== "none" && !openEnded ? (
+            <p className="text-sm">{access.label}</p>
+          ) : null}
           <p className="text-sm leading-6 text-muted-foreground">{product.description}</p>
         </CardContent>
       </Card>
@@ -198,7 +201,9 @@ function DurationOption({
       />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <span className="font-semibold text-slate-100">{DURATION_LABEL[price.months]}</span>
+          <span className="font-semibold text-slate-100">
+            {DURATION_LABEL[price.months]} <span className="text-xs text-slate-300">({TERM_DAYS[price.months]} days)</span>
+          </span>
           <span className="font-mono font-semibold text-amber-100">
             {formatCurrency(price.priceCents)}
           </span>

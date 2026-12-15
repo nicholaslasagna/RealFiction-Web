@@ -188,7 +188,7 @@ public final class CosmeticsManager {
       if (settings == null || !settings.enabled()) {
         continue;
       }
-      boolean unlocked = CosmeticsPermissions.canUseCategory(player, category, settings);
+      boolean unlocked = CosmeticsPermissions.hasUnlockedOptions(player, category, config);
       inventory.setItem(entry.getValue(), icon(settings.material(), settings.displayName(),
           List.of(unlocked ? "&aUnlocked cosmetics inside." : "&cLocked. Visit the store to unlock."), unlocked, 1, player));
       actions.put(entry.getValue(), category.id());
@@ -206,7 +206,7 @@ public final class CosmeticsManager {
     int slot = 10;
     for (CosmeticOption option : config.options(category)) {
       boolean unlocked = CosmeticsPermissions.canUseOption(player, option);
-      boolean selected = selected(player, option);
+      boolean selected = unlocked && selected(player, option);
       inventory.setItem(slot, icon(option.material(), option.displayName(), lore(option, unlocked, selected),
           unlocked || selected, 1, player));
       actions.put(slot, option.id());

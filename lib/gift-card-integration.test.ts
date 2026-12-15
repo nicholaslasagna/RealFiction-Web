@@ -507,8 +507,8 @@ test("$5 gift credit + $2.99 Stripe, consumed only after a signed paid webhook",
   )
 })
 
-// Exercise every duration from the migrated database, including intentionally
-// paused SKUs. Only the transports are simulated. A successful HTTP response
+// Exercise every duration from the migrated database, including rank terms
+// and test-only gift cards. Only the transports are simulated. A successful HTTP response
 // must also leave exactly the right delivery in the real PostgreSQL queue.
 const { formatRealCoreReward } = await import("./realcore-rewards.ts")
 const { GIFT_CARD_DENOMINATIONS } = await import("./gift-card/checkout-policy.ts")
@@ -539,11 +539,6 @@ for (const item of catalog) {
       ? giftCheckout(request("https://realfiction.live/api/store/gift-cards/checkout", data))
       : storeCheckout(request("https://realfiction.live/api/store/checkout", data))
     const response = await send()
-    if (item.category === "supporter") {
-      assert.equal(response.status, 409)
-      assert.equal(stripe.requests.length, 0)
-      return
-    }
     assert.equal(response.status, 200)
     const { orderId } = await response.json()
     const retry = await send()
@@ -564,7 +559,7 @@ for (const item of catalog) {
     assert.equal(replay.status, 200)
     assert.equal((await replay.json()).duplicate, true)
     assert.equal(sql(DB, `select status from public.orders where id='${orderId}'`), "fulfilled")
-    const poll = () => rows(DB, "select * from public.poll_reward_queue('simulator','global',25)")
+    const poll = () => rows(DB, "select * from public.poll_reward_queue('lobby-1','lobby',25)")
     const rewards = poll()
     if (gift) {
       assert.equal(rewards.length, 0)
@@ -576,11 +571,18 @@ for (const item of catalog) {
     assert.equal(reward.entitlement.status, "active")
     assert.equal(reward.delivery.action, "grant")
     assert.equal(reward.delivery.safeReward, true)
-    assert.equal(reward.delivery.luckPerms.permission, item.metadata.luckperms_permission)
+    if (item.category === "supporter") {
+      assert.equal(reward.delivery.luckPerms.group, item.metadata.luckperms_group)
+      assert.equal(reward.delivery.luckPerms.permission, null)
+      assert.equal(reward.entitlement.key, "product:" + item.slug)
+      assert.ok(reward.entitlement.expiresAt)
+    } else {
+      assert.equal(reward.delivery.luckPerms.permission, item.metadata.luckperms_permission)
+    }
     assert.equal(reward.delivery.durationDays, item.duration_days)
     assert.equal(reward.target.minecraftUuid,
       sql(DB, `select minecraft_uuid from public.minecraft_account_links where user_id='${user}'`))
-    assert.equal(sql(DB, `select ack_status from public.ack_reward_delivery('${reward.id}','simulator','delivered',null)`), "delivered")
+    assert.equal(sql(DB, `select ack_status from public.ack_reward_delivery('${reward.id}','lobby-1','delivered',null)`), "delivered")
     assert.equal(poll().length, 0)
   })
 }

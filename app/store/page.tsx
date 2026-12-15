@@ -17,7 +17,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/server"
 export const metadata: Metadata = {
   title: "Store",
   description:
-    "Choose RealFiction cosmetics, pets, particles, username colors, and lobby perks with one-time payments for 30, 90, 180, or 365 days."
+    "Choose RealVIP, RealSupporter, cosmetics and lobby perks with one-time payments for 30, 90, 180, or 365 days."
 }
 
 // Checkout eligibility (signed in + linked account) is gated in the cart, so
@@ -57,7 +57,7 @@ export default async function StorePage() {
               RealFiction Store
             </h1>
             <p className="mt-5 max-w-3xl text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
-              Choose cosmetics, pets, particles, username colors, and lobby perks for 30, 90, 180,
+              Choose a supporter rank, cosmetics or lobby perks for 30, 90, 180,
               or 365 days. Every purchase is a one-time payment. No paid power, no gameplay shortcuts.
             </p>
             <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-100">

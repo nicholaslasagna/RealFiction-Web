@@ -29,6 +29,10 @@ public interface LuckPermsService {
 
   CompletableFuture<Void> apply(RewardPayload reward);
 
+  default CompletableFuture<Boolean> applyRank(TimedRank rank) {
+    return CompletableFuture.failedFuture(new IllegalStateException("Timed rank delivery requires LuckPerms."));
+  }
+
   CompletableFuture<Void> grantPermission(UUID uuid, String permission, Duration duration);
 
   CompletableFuture<Void> revokePermission(UUID uuid, String permission);

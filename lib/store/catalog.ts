@@ -61,8 +61,13 @@ export const BILLING_DISCLOSURE = [
   "Does not automatically renew"
 ] as const
 
-// Deliberately separate recognition of a historical SKU from permission to
-// start a new sale. Add ranks only after verifying their actual group grants.
+// Each product grants one exact permission or one dedicated timed rank.
+// Never grant a group by matching part of an untrusted SKU or display name.
+export function deliveryGroup(productId: string): "realvip" | "realsupporter" | undefined {
+  if (productId === "realvip" || productId === "realsupporter") return productId
+  return undefined
+}
+
 const deliveryPermissions = new Map([
   ["cosmetic_atelier", "realfiction.cosmetics.atelier"],
   ["realpets", "realfiction.pets.pack"],
@@ -81,7 +86,7 @@ export const CATALOG: CatalogProduct[] = [
     name: "RealVIP",
     category: "supporter",
     description:
-      "RealVIP is temporarily unavailable. Existing access is unchanged.",
+      "Show your RealVIP badge on your account. In the lobby, open /cosmetics to equip Rose Aura and Stardust Trail.",
     stripeEntitlement: "rank.realvip",
     prices: [
       { slug: "realvip-1m", months: 1, priceCents: 499, stripeLookupKey: "realvip_1m" },
@@ -96,15 +101,12 @@ export const CATALOG: CatalogProduct[] = [
     sortOrder: 10
   },
   {
-    // RealSupporter is the higher-priced supporter product. It is NOT documented
-    // anywhere in RealCore or the entitlement policy as including RealVIP, so
-    // the store treats them as independent products and says nothing about a
-    // relationship between them.
+    // Both ranks grant their own effects and have independent expiry dates.
     id: "realsupporter",
     name: "RealSupporter",
     category: "supporter",
     description:
-      "RealSupporter is temporarily unavailable. Existing access is unchanged.",
+      "Show your RealSupporter badge on your account. In the lobby, open /cosmetics to choose Aurora Aura or Ember Aura and Comet Trail or Enchanted Trail.",
     stripeEntitlement: "rank.realsupporter",
     prices: [
       { slug: "real-supporter-1m", months: 1, priceCents: 999, stripeLookupKey: "realsupporter_1m" },
@@ -268,6 +270,17 @@ export function findPrice(slug: string): { product: CatalogProduct; price: Catal
   return null
 }
 
+/** Resolve earlier purchase keys for display only. Checkout still requires a current price. */
+export function entitlementProductId(entitlementKey: string): string {
+  const slug = entitlementKey.replace(/^product:/, "")
+  const match = findPrice(slug)
+  if (match) return match.product.id
+  if (slug === "realvip-monthly") return "realvip"
+  if (slug === "realpets-pack") return "realpets"
+  const base = slug.replace(/-permanent$/, "")
+  return findPrice(`${base}-1m`)?.product.id ?? slug
+}
+
 // -- Duration presentation ----------------------------------------------------
 
 export const DURATION_LABEL: Record<DurationMonths, string> = {
@@ -325,7 +338,7 @@ export const STORE_SECTIONS: Array<{ id: StoreCategory; title: string; blurb: st
   {
     id: "supporter",
     title: "Supporter access",
-    blurb: "New rank sales are temporarily paused."
+    blurb: "Each rank has its own account badge and lobby effects. Equip one aura and one trail at a time."
   },
   { id: "cosmetics", title: "Cosmetics", blurb: "Atelier companions for the lobby." },
   { id: "pets", title: "Pets", blurb: "Companions for the lobby." },
@@ -349,6 +362,7 @@ export const FAIR_PLAY = {
     "Automatic renewals, subscriptions you have to remember to cancel, or hidden charges"
   ],
   sell: [
+    "RealVIP and RealSupporter account badges and lobby effects",
     "Cosmetic Atelier companions in the lobby",
     "Cosmetic pets, particles, and approved username colors",
     "Lobby Flight in the lobby only",

@@ -57,7 +57,9 @@ public final class CosmeticEntitlementNotifier {
     String label = Text.color(CosmeticEntitlements.displayLabel(permission));
     if (granted) {
       player.sendMessage(Text.color("&6&lRealFiction &8| &aCosmetic unlocked: " + label));
-      player.sendMessage(Text.color("&7Open &f/cosmetics &7to equip your new companion."));
+      player.sendMessage(Text.color(permission.startsWith("realfiction.rank.")
+          ? "&7Open &f/cosmetics &7and choose &fParticles &7or &fTrails &7to equip your rank effects."
+          : "&7Open &f/cosmetics &7to equip your new companion."));
       player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.35f, 1.6f);
       cosmetics.refreshGuiIfOpen(player);
     } else {

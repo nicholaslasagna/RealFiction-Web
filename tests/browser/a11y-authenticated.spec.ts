@@ -183,3 +183,41 @@ test("the cart replaces a term and shows the credit left after a minimum Stripe 
   expect(Object.keys(body).sort()).toEqual(["applyStoreCredit", "checkoutAttemptId", "items", "provider"])
   await expect(cart).toContainText("Preview checkout stopped.")
 })
+
+test("each rank term is selectable and checkout submits one SKU per rank after confirmation", async ({ page }) => {
+  await page.route("**/api/account/store-credit", (route) => route.fulfill({ json: { balanceCents: 0 } }))
+  await page.route("**/api/store/checkout", (route) =>
+    route.fulfill({ status: 409, json: { error: "Preview checkout stopped." } })
+  )
+  // The balance request is issued from the mounted storefront. Wait for
+  // hydration before interacting with the server-rendered radio controls.
+  const mounted = page.waitForResponse("**/api/account/store-credit")
+  await page.goto("/dev/preview/no-access", { waitUntil: "domcontentloaded" })
+  await mounted
+  for (const [rank, prices] of [
+    ["RealVIP", ["$4.99", "$12.99", "$23.99", "$39.99"]],
+    ["RealSupporter", ["$9.99", "$26.99", "$47.99", "$79.99"]]
+  ] as const) {
+    const group = page.getByRole("radiogroup", { name: rank + " duration", exact: true })
+    const card = page.locator(".minecraft-card").filter({ has: group })
+    const add = card.getByRole("button", { name: /^Add / })
+    for (const [index, days] of [30, 90, 180, 365].entries()) {
+      await group.getByRole("radio").nth(index).check()
+      await expect(card).toContainText(days + " days of " + rank + " access.")
+      await expect(add).toContainText(prices[index])
+    }
+    await add.click()
+  }
+
+  const cart = page.locator("aside").filter({ hasText: "Server Cart" })
+  await expect(cart).toContainText("$119.98")
+  const checkout = cart.getByRole("button", { name: "Secure checkout through Stripe" })
+  await expect(checkout).toBeDisabled()
+  await cart.getByRole("checkbox", { name: /I confirm that I am at least 18/i }).check()
+  const submission = page.waitForRequest("**/api/store/checkout")
+  await checkout.click()
+  expect((await submission).postDataJSON().items).toEqual([
+    { productId: "realvip-12m", quantity: 1 },
+    { productId: "real-supporter-12m", quantity: 1 }
+  ])
+})

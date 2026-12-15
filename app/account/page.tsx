@@ -1,4 +1,5 @@
-import { activeEntitlementSlugs } from "@/lib/store/access-view"
+import { activeEntitlementSlugs, latestExpiry } from "@/lib/store/access-view"
+import { entitlementProductId } from "@/lib/store/catalog"
 import type { Metadata } from "next"
 import Image from "next/image"
 import Link from "next/link"
@@ -95,8 +96,8 @@ type AccountData = {
 // Each row represents one independent grant. A pack's artwork and ownership
 // refer to the same SKU family, regardless of the purchased term.
 const perkCards = [
-  { key: "vip", title: "RealVIP", text: "New sales are paused.", slugs: ["realvip", "realvip-monthly"] },
-  { key: "supporter", title: "RealSupporter", text: "New sales are paused.", slugs: ["real-supporter"] },
+  { key: "vip", title: "RealVIP", text: "Rose Aura and Stardust Trail", slugs: ["realvip", "realvip-monthly"] },
+  { key: "supporter", title: "RealSupporter", text: "Aurora Aura, Ember Aura, Comet Trail and Enchanted Trail", slugs: ["real-supporter"] },
   { key: "flight", title: "Lobby Flight", text: "Fly in the lobby.", slugs: ["lobby-flight"] },
   { key: "pets", title: "RealPets Pack", text: "Choose a lobby companion.", slugs: ["realpets", "realpets-pack"] },
   { key: "atelier", title: "Cosmetic Atelier", text: "Find your companions under Pets.", slugs: ["cosmetic-atelier"] },
@@ -397,6 +398,13 @@ async function SignedInAccount({ userId }: { userId: string }) {
   const currentSlugs = activeEntitlementSlugs(data.entitlements)
   const ownedSlugs = new Set([...currentSlugs].map((slug) => baseSlug(slug)))
 
+  const activeRanks = perkCards.filter((perk) =>
+    (perk.key === "vip" || perk.key === "supporter") && perk.slugs.some((slug) => ownedSlugs.has(slug))
+  )
+  const rankAccess = data.entitlements
+    .filter((row) => row.status === "active")
+    .map((row) => ({ productId: entitlementProductId(row.entitlement_key), expiresAt: row.expires_at }))
+
   // Everything ever held, for telling "expired" apart from "never bought".
   const everSlugs = new Set(data.entitlements.map((row) => baseSlug(entitlementSlug(row))))
 
@@ -424,6 +432,35 @@ async function SignedInAccount({ userId }: { userId: string }) {
                 </Link>
               </div>
             </div>
+
+            {activeRanks.length > 0 ? (
+              <section aria-label="Active ranks" className="space-y-3">
+                <ul className="flex flex-wrap gap-3">
+                  {activeRanks.map((rank) => {
+                    const id = entitlementProductId(rank.slugs[0])
+                    const access = rankAccess.filter((row) => row.productId === id)
+                    const expiry = access.some((row) => row.expiresAt === null) ? null : latestExpiry(id, access)
+                    return (
+                      <li
+                        key={rank.key}
+                        className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 ${rank.key === "vip"
+                          ? "border-pink-300/40 bg-pink-400/10 text-pink-200"
+                          : "border-emerald-300/40 bg-emerald-400/10 text-emerald-200"}`}
+                      >
+                        <span className="display-font text-base font-bold">{rank.title}</span>
+                        <span className="text-xs font-medium text-slate-100">
+                          {expiry ? <>Active until <time dateTime={expiry}>{formatDate(expiry)}</time></> : "Active"}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <p className="text-sm text-muted-foreground">
+                  Open <code className="font-semibold text-amber-200">/cosmetics</code> in the lobby to equip
+                  one aura and one trail at a time.
+                </p>
+              </section>
+            ) : null}
 
             {data.failed ? (
               <Card className="minecraft-card border-amber-300/20">
@@ -501,7 +538,7 @@ async function SignedInAccount({ userId }: { userId: string }) {
                           >
                             {perk.title}
                           </span>
-                          <span className="block truncate text-xs text-muted-foreground">
+                          <span className="block text-xs leading-5 text-muted-foreground">
                             {perk.text}
                           </span>
                         </span>
