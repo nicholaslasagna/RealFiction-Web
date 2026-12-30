@@ -52,7 +52,7 @@ mock.module("@supabase/supabase-js", {
 })
 
 const stripe = { requests: [] as string[], counter: 0, lastSessionId: "" }
-const emails: { to: string; subject: string; text: string; html: string }[] = []
+const emails: { from: string; to: string; replyTo: string; subject: string; text: string; html: string }[] = []
 const logLines: string[] = []
 
 globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
@@ -69,9 +69,13 @@ globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
     }
   }
   if (isResendRequest(target)) {
-    const body = JSON.parse(String(init?.body)) as { to: string[] | string; subject: string; text: string; html: string }
+    const body = JSON.parse(String(init?.body)) as {
+      from: string; to: string[] | string; reply_to: string; subject: string; text: string; html: string
+    }
     emails.push({
+      from: body.from,
       to: Array.isArray(body.to) ? body.to[0] : body.to,
+      replyTo: body.reply_to,
       subject: body.subject,
       text: body.text,
       html: body.html
@@ -107,7 +111,8 @@ Object.assign(process.env, {
   GIFT_CARD_ENCRYPTION_KEY: "0".repeat(64),
   GIFT_CARD_ENCRYPTION_KEY_VERSION: "1",
   RESEND_API_KEY: "resend-not-a-real-key",
-  EMAIL_FROM: "RealFiction <orders@realfiction.live>"
+  EMAIL_SUPPORT_ADDRESS: "support@realfiction.live",
+  EMAIL_FROM: "RealFiction <support@realfiction.live>"
 })
 
 // THE REAL HANDLERS.
@@ -286,6 +291,8 @@ test("gift-card checkout → sales pause → webhook → issuance → email → 
   const deliveryEmail = emails.find((e) => e.to === recipientEmail)
   assert.ok(purchaserEmail, "the purchaser was emailed")
   assert.ok(deliveryEmail, "the recipient was emailed")
+  assert.equal(purchaserEmail.replyTo, "support@realfiction.live")
+  assert.equal(deliveryEmail.replyTo, "support@realfiction.live")
 
   // The secret a recipient would actually read, from the rendered email.
   const match = deliveryEmail.text.match(/\/gift-cards\/claim#([A-Za-z0-9_-]{43})/)
@@ -368,6 +375,25 @@ test("gift-card checkout → sales pause → webhook → issuance → email → 
   )[0] as { status: string; three_months: boolean }
   assert.equal(entitlement.status, "active")
   assert.equal(entitlement.three_months, true, "existing three-month stacking, unchanged")
+
+  // Drain the actual outbox after an ordinary credit-only purchase. A second
+  // run must not send another confirmation or another claim notification.
+  const before = emails.length
+  const confirmations = await processEmailQueue(process.env)
+  assert.equal(confirmations.sent, 2)
+  assert.equal((await processEmailQueue(process.env)).claimed, 0)
+  const messages = emails.slice(before)
+  assert.equal(messages.length, 2)
+  for (const message of messages) {
+    assert.equal(message.to, recipientEmail)
+    assert.equal(message.replyTo, "support@realfiction.live")
+  }
+  const confirmation = messages.find(message => message.subject.startsWith("Order confirmed"))
+  assert.ok(confirmation)
+  assert.match(confirmation.text, /RealPets Pack \(90 days\) — \$7\.99/)
+  assert.match(confirmation.text, /Paid with store credit: \$7\.99/)
+  assert.doesNotMatch(confirmation.text, /Paid through Stripe|Payment receipt:/)
+  assert.match(confirmation.html, /mailto:support@realfiction\.live/)
 
   const rewards = rewardsFor(recipientId)
   assert.equal(rewards.length, 1, "exactly one RealCore reward")
@@ -497,6 +523,15 @@ test("$5 gift credit + $2.99 Stripe, consumed only after a signed paid webhook",
   assert.equal((await stripeWebhook(await signed(productEvent))).status, 200)
   assert.equal(consumed(), 500, "a replayed webhook consumes nothing additional")
 
+  const before = emails.length
+  assert.equal((await processEmailQueue(process.env)).sent, 2)
+  const receipts = emails.slice(before).filter(message => message.subject.startsWith("Order confirmed"))
+  assert.equal(receipts.length, 1)
+  assert.equal(receipts[0].to, recipientEmail)
+  assert.equal(receipts[0].replyTo, "support@realfiction.live")
+  assert.match(receipts[0].text, /Store credit: -\$5\.00/)
+  assert.match(receipts[0].text, /Paid through Stripe: \$2\.99/)
+
   const rewards = rewardsFor(recipientId)
   assert.equal(rewards.length, 1, "exactly one RealPets reward")
   assert.equal(rewards[0].reward_key, "store.realpets-3m")
@@ -547,6 +582,8 @@ for (const item of catalog) {
     assert.equal(stripe.requests.length, 1)
     const body = new URLSearchParams(stripe.requests[0])
     assert.equal(body.get("line_items[0][price_data][unit_amount]"), String(item.price_cents))
+    assert.equal(body.get("customer_email"), email)
+    assert.equal(body.get("payment_intent_data[receipt_email]"), email)
     const event = {
       id: `evt_sim_${seq}`, type: "checkout.session.completed", livemode: true,
       data: { object: {
@@ -559,12 +596,30 @@ for (const item of catalog) {
     assert.equal(replay.status, 200)
     assert.equal((await replay.json()).duplicate, true)
     assert.equal(sql(DB, `select status from public.orders where id='${orderId}'`), "fulfilled")
+    const before = emails.length
+    const drained = await processEmailQueue(process.env)
+    const messages = emails.slice(before)
+    assert.equal(drained.sent, gift ? 2 : 1)
+    assert.equal(drained.claimed, drained.sent)
+    assert.equal(messages.length, drained.sent)
+    assert.ok(messages.every(message => message.from === "RealFiction <support@realfiction.live>"))
+    assert.ok(messages.every(message => message.replyTo === "support@realfiction.live"))
+    const buyer = messages.find(message => message.to === email)
+    assert.ok(buyer)
     const poll = () => rows(DB, "select * from public.poll_reward_queue('lobby-1','lobby',25)")
     const rewards = poll()
     if (gift) {
+      assert.ok(messages.some(message => message.to === data.recipientEmail))
+      assert.doesNotMatch(buyer.text, /gift-cards\/claim#/)
       assert.equal(rewards.length, 0)
       assert.equal(sql(DB, `select count(*) from public.gift_cards where purchaser_order_id='${orderId}'`), "1")
       return
+    }
+    assert.ok(buyer.text.includes(`Paid through Stripe: $${(item.price_cents / 100).toFixed(2)}`))
+    assert.match(buyer.text, /Access expires/)
+    assert.match(buyer.html, /mailto:support@realfiction\.live/)
+    for (const part of [buyer.text, buyer.html]) {
+      assert.deepEqual(part.match(/\(\d+ (?:days?|months?|years?)\)/gi), [`(${item.duration_days} days)`])
     }
     assert.equal(rewards.length, 1)
     const reward = formatRealCoreReward(rewards[0])

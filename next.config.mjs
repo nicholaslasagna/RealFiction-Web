@@ -77,7 +77,7 @@ const nextConfig = {
       {
         // Authenticated, per-user, financial. Must never be shared-cached.
         source: "/account/:path*",
-        headers: withOverrides(noStore)
+        headers: withOverrides(noStore, { key: "Referrer-Policy", value: "no-referrer" })
       },
       {
         // API responses are per-request and frequently per-user.

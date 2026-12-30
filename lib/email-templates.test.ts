@@ -67,6 +67,57 @@ test("quantity appears when more than one is bought", () => {
   assert.match(email.text, /\$38\.97/)
 })
 
+test("one unambiguous term per item, including legacy and bare product names", () => {
+  for (const [name, durationLabel, expected] of [
+    ["RealVIP (30 days)", "1 Month", "RealVIP (30 days)"],
+    ["RealSupporter (90 days)", "3 Months", "RealSupporter (90 days)"],
+    ["Lobby Flight (180 days)", "6 Months", "Lobby Flight (180 days)"],
+    ["Username Colors (365 days)", "1 Year", "Username Colors (365 days)"],
+    ["RealVIP · 3 Months", "3 Months", "RealVIP · 3 Months"],
+    ["RealVIP", "90 days", "RealVIP (90 days)"]
+  ]) {
+    const email = buildOrderConfirmationEmail({
+      ...BASE, items: [{ ...BASE.items[0], name, durationLabel }]
+    })
+    assert.ok(email.text.includes(`${expected} — $12.99`))
+    assert.ok(email.html.includes(`${expected}\n`))
+  }
+})
+
+test("fulfilled means the order was processed, without promising the server has applied it", () => {
+  const email = buildOrderConfirmationEmail(BASE)
+  for (const part of [email.text, email.html]) {
+    assert.match(part, /allow a few minutes/i)
+    assert.match(part, /Minecraft account at checkout/)
+    assert.match(part, /Access expires October 16, 2026.*12:00:00\s*PM UTC/)
+    assert.doesNotMatch(part, /active in-game now|Delivered to:/i)
+  }
+})
+
+test("a delayed confirmation reflects reversals and only shows historical payment amounts", () => {
+  for (const [fulfillmentStatus, expected] of [["refunded", /refunded/], ["chargeback", /payment dispute/]] as const) {
+    const email = buildOrderConfirmationEmail({ ...BASE, fulfillmentStatus })
+    assert.match(email.subject, /order update/i)
+    for (const part of [email.text, email.html]) {
+      assert.match(part, expected)
+      assert.match(part, /original purchase/)
+      assert.match(part, /Paid through Stripe/)
+      assert.doesNotMatch(part, /Access expires|preparing your perks|active in-game/i)
+    }
+  }
+})
+
+test("unconfirmed order states never claim payment or access", () => {
+  for (const fulfillmentStatus of ["draft", "pending", "cancelled", "unknown"]) {
+    const email = buildOrderConfirmationEmail({ ...BASE, fulfillmentStatus })
+    assert.doesNotMatch(email.subject, /confirmed/i)
+    for (const part of [email.text, email.html]) {
+      assert.doesNotMatch(part, /Paid through Stripe|Payment receipt|Access expires|perks|received your payment/i)
+      if (fulfillmentStatus === "cancelled") assert.match(part, /cancelled/)
+    }
+  }
+})
+
 test("store credit is itemised only when it was applied", () => {
   const withoutCredit = buildOrderConfirmationEmail(BASE)
   assert.doesNotMatch(withoutCredit.text, /Store credit/)
@@ -82,9 +133,9 @@ test("store credit is itemised only when it was applied", () => {
   assert.match(withCredit.text, /Paid through Stripe: \$7\.99/)
 })
 
-test("an unfulfilled-but-paid order says delivery is in progress", () => {
+test("a paid order says delivery is in preparation", () => {
   const email = buildOrderConfirmationEmail({ ...BASE, fulfillmentStatus: "paid" })
-  assert.match(email.text, /being delivered/i)
+  assert.match(email.text, /preparing your perks for delivery/i)
   assert.doesNotMatch(email.text, /active in-game now/i)
 })
 
@@ -97,7 +148,7 @@ test("a gift addresses the recipient, not the buyer's own account", () => {
   })
   assert.match(email.subject, /gift/i)
   assert.match(email.text, /Gift for: FriendName/)
-  assert.doesNotMatch(email.text, /Delivered to: LittleNicholas/)
+  assert.doesNotMatch(email.text, /LittleNicholas/)
 })
 
 test("a non-expiring item omits the expiry line rather than printing a bad date", () => {
@@ -105,7 +156,7 @@ test("a non-expiring item omits the expiry line rather than printing a bad date"
     ...BASE,
     items: [{ ...BASE.items[0], expiresAt: null, durationLabel: null }]
   })
-  assert.doesNotMatch(email.text, /Access through/)
+  assert.doesNotMatch(email.text, /Access expires/)
 })
 
 test("an unparseable date never renders as Invalid Date", () => {
@@ -259,9 +310,11 @@ test("a store-credit-only order shows no misleading Stripe line", () => {
     upgradeDiscountCents: 0,
     storeCreditCents: 3499,
     subtotalCents: 3499,
-    totalPaidCents: 0
+    totalPaidCents: 0,
+    stripeReceiptUrl: BASE.stripeReceiptUrl
   })
   assert.doesNotMatch(email.text, /Paid through Stripe/, "nothing was paid through Stripe")
+  assert.doesNotMatch(email.text + email.html, /Payment receipt|pay\.stripe\.com/)
   assert.match(email.text, /Paid with store credit: \$34\.99/)
 })
 

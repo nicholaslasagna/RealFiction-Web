@@ -1,62 +1,25 @@
 "use client"
 
 import Link from "next/link"
-import { ArrowLeft, CircleCheckBig, LockKeyhole } from "lucide-react"
-import { FormEvent, useEffect, useState } from "react"
+import { CircleCheckBig, LockKeyhole } from "lucide-react"
+import { FormEvent, useState } from "react"
 
+import { AccountAuthCard } from "@/components/account-auth-card"
+import { useAccountMail } from "@/components/account-mail"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { getSupabaseBrowserClient } from "@/lib/supabase/browser"
 import { cn } from "@/lib/utils"
 
-type State = "loading" | "ready" | "invalid" | "done"
-
 export function ResetPasswordForm() {
-  const [state, setState] = useState<State>("loading")
+  const recovery = useAccountMail()
+  const [requestNew, setRequestNew] = useState(false)
+  const [state, setState] = useState<"invalid" | "done" | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    const supabase = getSupabaseBrowserClient()
-    if (!supabase) {
-      setState("invalid")
-      return
-    }
-
-    let resolved = false
-    const markReady = () => {
-      resolved = true
-      setState("ready")
-    }
-
-    // createBrowserClient auto-detects the recovery token in the URL and
-    // establishes a temporary session; that surfaces here.
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        markReady()
-      }
-    })
-
-    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY" || session) {
-        markReady()
-      }
-    })
-
-    const timer = window.setTimeout(() => {
-      if (!resolved) {
-        setState("invalid")
-      }
-    }, 2500)
-
-    return () => {
-      sub.subscription.unsubscribe()
-      window.clearTimeout(timer)
-    }
-  }, [])
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!recovery || typeof recovery !== "object" || busy || state) return
     setError(null)
 
     const form = new FormData(event.currentTarget)
@@ -68,24 +31,20 @@ export function ResetPasswordForm() {
       return
     }
 
-    const supabase = getSupabaseBrowserClient()
-    if (!supabase) {
-      setError("Accounts are not available right now.")
-      return
-    }
-
     setBusy(true)
-    const { error: updateError } = await supabase.auth.updateUser({ password })
+    const result = await recovery.save(password)
     setBusy(false)
 
-    if (updateError) {
-      setError("We could not update your password. The reset link may have expired.")
+    if (result === "retry") {
+      setError("We could not update your password. Try a different password or request a new link.")
       return
     }
 
-    setState("done")
-    window.setTimeout(() => window.location.assign("/account"), 1600)
+    setState(result)
+    if (result === "done") window.setTimeout(() => window.location.replace("/account"), 1600)
   }
+
+  if (requestNew) return <AccountAuthCard initialMode="forgot" />
 
   return (
     <div className="mx-auto w-full max-w-[460px] rounded-lg border border-amber-200/12 bg-[#080d18]/92 p-6 shadow-[0_30px_90px_rgba(0,0,0,0.48)] backdrop-blur-xl md:p-9">
@@ -97,18 +56,20 @@ export function ResetPasswordForm() {
           <h1 className="display-font mt-6 text-3xl font-semibold text-white">Password updated</h1>
           <p className="mt-3 text-sm text-muted-foreground">Taking you to your account...</p>
         </div>
-      ) : state === "invalid" ? (
+      ) : recovery === null ? (
+        <h1 aria-live="polite" className="text-center text-xl text-white">Checking your reset link…</h1>
+      ) : state === "invalid" || typeof recovery !== "object" ? (
         <div className="text-center">
-          <h1 className="display-font text-3xl font-semibold text-white">Reset link expired</h1>
+          <h1 className="display-font text-3xl font-semibold text-white">Unable to verify reset link</h1>
           <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-muted-foreground">
-            This password reset link is invalid or has expired. Request a new one from the sign-in page.
+            Open the latest link in the same browser you used to request it, or request a new one here.
           </p>
-          <Button asChild className="mt-6" variant="outline">
-            <Link href="/account">
-              <ArrowLeft className="h-4 w-4" />
-              Back to sign in
-            </Link>
+          <Button className="mt-6" type="button" onClick={() => setRequestNew(true)}>
+            Request a new link
           </Button>
+          <Link className="mt-4 block text-sm text-amber-200 hover:underline" href="/account">
+            Back to account
+          </Link>
         </div>
       ) : (
         <>
@@ -149,8 +110,8 @@ export function ResetPasswordForm() {
               </span>
             </label>
 
-            <Button className="h-12 w-full text-base" disabled={busy || state === "loading"} type="submit">
-              {state === "loading" ? "Loading..." : busy ? "Saving..." : "Update password"}
+            <Button className="h-12 w-full text-base" disabled={busy} type="submit">
+              {busy ? "Saving..." : "Update password"}
             </Button>
 
             {error ? (

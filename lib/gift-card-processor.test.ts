@@ -56,12 +56,15 @@ mock.module("@supabase/supabase-js", {
   namedExports: { createClient: () => currentClient }
 })
 
-function fakeClient() {
+function fakeClient(credentialError: string | null = null) {
   return {
     rpc: async (fn: string, args: Record<string, unknown>) => {
       db.rpcCalls.push({ fn, args })
       if (fn === "claim_due_email_deliveries") {
         return { data: db.queue, error: null }
+      }
+      if (fn === "begin_email_provider_attempt") {
+        return { data: new Date(Date.now() + 23 * 3600_000).toISOString(), error: null }
       }
       return { data: null, error: null }
     },
@@ -70,6 +73,7 @@ function fakeClient() {
         eq: () => ({
           eq: () => ({
             maybeSingle: async () => ({
+              error: credentialError ? { message: credentialError } : null,
               data:
                 table === "gift_card_claim_credentials"
                   ? db.credentialCiphertext
@@ -363,7 +367,7 @@ test("a MISSING encryption key leaves the delivery RETRYABLE, not parked", async
   // The processor must not mark this permanently failed: an operator can add
   // the binding and the queued gift card should still arrive.
   const failed = db.rpcCalls.find((c) => c.fn === "mark_email_failed")
-  assert.ok(!failed || failed.args.p_retryable !== false, "a config problem must stay retryable")
+  assert.equal(failed?.args.p_retryable, true, "a config problem must stay retryable")
 })
 
 test("the WRONG key fails without sending anything", async () => {
@@ -400,6 +404,16 @@ test("TAMPERED ciphertext fails safely, sending nothing", async () => {
 
   await processEmailQueue(ENV, { fetchImpl: fakeTransport() })
   assert.equal(db.sent.length, 0)
+})
+
+test("a temporary credential read failure is retryable and never sends a dead link", async () => {
+  reset()
+  currentClient = fakeClient("read timeout")
+  db.queue = [row({ template: "gift_card_delivery", params: { gift_card_id: "card-1" } })]
+  const result = await processEmailQueue(ENV, { fetchImpl: fakeTransport() })
+  assert.equal(db.sent.length, 0)
+  assert.equal(result.retried, 1)
+  assert.equal(db.rpcCalls.find(c => c.fn === "mark_email_failed")?.args.p_retryable, true)
 })
 
 test("a card with NO active credential is parked, not retried forever", async () => {

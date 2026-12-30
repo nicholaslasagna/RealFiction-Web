@@ -162,10 +162,19 @@ and entitlement state. A mail outage should never trigger another purchase.
 | Cloudflare setting | Name | Notes |
 | --- | --- | --- |
 | **Secret** (runtime) | `RESEND_API_KEY` | Runtime only — **never** a Build variable |
-| Variable (runtime) | `EMAIL_FROM` | `RealFiction <orders@realfiction.live>` |
+| Variable (runtime) | `EMAIL_FROM` | `RealFiction <support@realfiction.live>` |
 | Variable (runtime) | `EMAIL_SUPPORT_ADDRESS` | `support@realfiction.live` |
 
-Verify the sender domain, SPF and DKIM in Resend before launch.
+Verify the sender domain, SPF and DKIM in Resend before launch. Send a test
+to a mailbox you control, then verify the From and Reply-To headers. Check
+Stripe public support details and Supabase Auth SMTP separately. Those
+services do not use the Worker’s mail settings. Use `support@realfiction.live`
+for both. Keep legacy account replies routed to the same Support mailbox.
+Keep the confirmation and recovery targets on the Auth redirect allowlist
+at `https://realfiction.live/account` and
+`https://realfiction.live/account/reset-password`. Use the standard
+`{{ .ConfirmationURL }}` in both templates and disable link tracking on
+single-use links. Never forward a customer’s reset URL in a support ticket.
 
 Without `RESEND_API_KEY` the queue is not lost: deliveries park as
 `unconfigured` without consuming their attempt budget, and send once the binding

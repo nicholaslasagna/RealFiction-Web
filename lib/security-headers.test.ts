@@ -57,6 +57,7 @@ test("the admin surface is uncacheable and unindexable", () => {
 
 test("authenticated account pages are never shared-cached", () => {
   const h = forSource("/account/:path*")
+  assert.equal(h.get("referrer-policy"), "no-referrer", "keep email callback codes out of request referrers")
   assert.match(h.get("cache-control") ?? "", /no-store/)
   assert.match(h.get("cache-control") ?? "", /private/)
 })
