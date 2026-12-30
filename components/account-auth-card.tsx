@@ -8,18 +8,18 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Turnstile } from "@/components/turnstile"
 import { isAtLeastMinimumAge, MINIMUM_AGE } from "@/lib/age"
+import { requestAccountMail, type AccountMail } from "@/lib/auth-mail"
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser"
 import { cn } from "@/lib/utils"
 
 type AuthMode = "signin" | "signup" | "forgot"
 type Notice = { kind: "error" | "info"; text: string } | null
-type SentPanel = { kind: "confirm" | "reset"; email: string } | null
 
-export function AccountAuthCard() {
-  const [mode, setMode] = useState<AuthMode>("signin")
+export function AccountAuthCard({ initialMode = "signin" }: { initialMode?: "signin" | "forgot" }) {
+  const [mode, setMode] = useState<AuthMode>(initialMode)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
-  const [sent, setSent] = useState<SentPanel>(null)
+  const [sent, setSent] = useState<AccountMail | null>(null)
   const [mfaFactorId, setMfaFactorId] = useState<string | null>(null)
   const [captchaToken, setCaptchaToken] = useState<string | null>(null)
   const [captchaKey, setCaptchaKey] = useState(0)
@@ -44,6 +44,8 @@ export function AccountAuthCard() {
   }
 
   function switchMode(next: AuthMode) {
+    if (busy) return
+    if (sent) resetCaptcha()
     setMode(next)
     setNotice(null)
     setSent(null)
@@ -83,11 +85,10 @@ export function AccountAuthCard() {
 
     try {
       if (mode === "forgot") {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/account/reset-password`,
-          captchaToken: captchaToken ?? undefined
-        })
-        if (error) {
+        const requested = await requestAccountMail(
+          supabase.auth, { kind: "reset", email }, window.location.origin, captchaToken ?? undefined
+        )
+        if (!requested) {
           setNotice({ kind: "error", text: "We could not send a reset email. Check the address and try again." })
           return
         }
@@ -143,6 +144,8 @@ export function AccountAuthCard() {
       }
       setSent({ kind: "confirm", email })
       setResendCooldown(60)
+    } catch {
+      setNotice({ kind: "error", text: "We couldn’t reach the account service. Please try again." })
     } finally {
       resetCaptcha()
       setBusy(false)
@@ -174,30 +177,43 @@ export function AccountAuthCard() {
   }
 
   async function resend() {
-    if (!sent || resendCooldown > 0) {
-      return
-    }
+    if (busy || !sent || resendCooldown > 0 || (cloudflareCheckEnabled && !captchaToken)) return
     const supabase = getSupabaseBrowserClient()
     if (!supabase) {
+      setNotice({ kind: "error", text: "Accounts are unavailable. Please try again later." })
       return
     }
     setBusy(true)
-    if (sent.kind === "reset") {
-      await supabase.auth.resetPasswordForEmail(sent.email, {
-        redirectTo: `${window.location.origin}/account/reset-password`
-      })
-    } else {
-      await supabase.auth.resend({ type: "signup", email: sent.email })
+    setNotice(null)
+    try {
+      const requested = await requestAccountMail(supabase.auth, sent, window.location.origin, captchaToken ?? undefined)
+      if (!requested) {
+        setNotice({ kind: "error", text: "We couldn’t resend the email. Wait a minute and try again." })
+        return
+      }
+      setResendCooldown(60)
+      setNotice({ kind: "info", text: "New email requested. It can take a minute to arrive." })
+    } finally {
+      resetCaptcha()
+      setBusy(false)
     }
-    setBusy(false)
-    setResendCooldown(60)
-    setNotice({ kind: "info", text: "Sent again. It can take a minute to arrive." })
   }
 
   return (
     <div className="mx-auto w-full max-w-[520px] rounded-lg border border-amber-200/12 bg-[#080d18]/92 p-6 shadow-[0_30px_90px_rgba(0,0,0,0.48)] backdrop-blur-xl md:p-9">
       {sent ? (
-        <EmailSentPanel sent={sent} busy={busy} cooldown={resendCooldown} notice={notice} onResend={resend} onBack={() => switchMode("signin")} />
+        <EmailSentPanel
+          sent={sent}
+          busy={busy}
+          cooldown={resendCooldown}
+          notice={notice}
+          onResend={resend}
+          onBack={() => switchMode("signin")}
+          captchaRequired={cloudflareCheckEnabled && !captchaToken}
+          captcha={cloudflareCheckEnabled && resendCooldown === 0
+            ? <Turnstile key={captchaKey} onToken={setCaptchaToken} className="mt-4" />
+            : null}
+        />
       ) : mfaFactorId ? (
         <MfaPanel busy={busy} notice={notice} onSubmit={verifyMfa} onBack={() => switchMode("signin")} />
       ) : (
@@ -378,6 +394,7 @@ export function AccountAuthCard() {
 function NoticeLine({ notice }: { notice: NonNullable<Notice> }) {
   return (
     <p
+      role={notice.kind === "error" ? "alert" : "status"}
       className={cn(
         "rounded-md border p-3 text-sm",
         notice.kind === "error"
@@ -395,13 +412,17 @@ function EmailSentPanel({
   busy,
   cooldown,
   notice,
+  captchaRequired,
+  captcha,
   onResend,
   onBack
 }: {
-  sent: NonNullable<SentPanel>
+  sent: AccountMail
   busy: boolean
   cooldown: number
   notice: Notice
+  captchaRequired: boolean
+  captcha: React.ReactNode
   onResend: () => void
   onBack: () => void
 }) {
@@ -424,16 +445,18 @@ function EmailSentPanel({
         </svg>
       </div>
       <h1 className="display-font mt-5 text-3xl font-semibold text-white md:text-4xl">
-        {isConfirm ? "Email verification sent" : "Reset link sent"}
+        Check your inbox
       </h1>
       <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-muted-foreground">
         {isConfirm
-          ? "Check your email to finish joining. We sent a verification link to"
-          : "Check your email to choose a new password. We sent a link to"}{" "}
+          ? "To finish joining, look for a verification link at"
+          : "If an account exists, a reset link will arrive at"}{" "}
         <span className="font-semibold text-amber-100">{sent.email}</span>.
       </p>
       <p className="mx-auto mt-3 max-w-sm text-xs text-muted-foreground">
-        Can&rsquo;t find it? Check spam, or resend below.
+        Open the latest link in this browser on this device. Check spam if it hasn&rsquo;t arrived.
+        If you need help, <a href="mailto:support@realfiction.live" className="text-amber-200 underline">contact Support</a>.
+        Never share your link or password.
       </p>
 
       {notice ? (
@@ -442,11 +465,12 @@ function EmailSentPanel({
         </div>
       ) : null}
 
+      {captcha}
       <div className="mt-6 grid gap-2">
-        <Button disabled={busy || cooldown > 0} onClick={onResend} type="button" variant="outline">
+        <Button disabled={busy || cooldown > 0 || captchaRequired} onClick={onResend} type="button" variant="outline">
           {busy ? "Sending..." : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend email"}
         </Button>
-        <Button onClick={onBack} type="button" variant="ghost">
+        <Button disabled={busy} onClick={onBack} type="button" variant="ghost">
           <ArrowLeft className="h-4 w-4" />
           Back to sign in
         </Button>

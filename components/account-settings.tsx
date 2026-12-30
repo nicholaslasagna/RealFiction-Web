@@ -104,19 +104,21 @@ function EmailSection({ currentEmail }: { currentEmail: string }) {
     }
 
     setBusy(true)
-    const { error } = await supabase.auth.updateUser(
-      { email: next },
-      { emailRedirectTo: `${window.location.origin}/account` }
-    )
-    setBusy(false)
-
-    if (error) {
+    try {
+      const { error } = await supabase.auth.updateUser(
+        { email: next },
+        { emailRedirectTo: `${window.location.origin}/account` }
+      )
+      if (error) throw error
+    } catch {
       setFeedback({ kind: "error", text: "We could not start the email change. Try again." })
       return
+    } finally {
+      setBusy(false)
     }
     setFeedback({
       kind: "success",
-      text: "Check your new inbox to confirm the change. Your current email stays active until then."
+      text: "Check your current and new inboxes for confirmation links. Open them in this browser on this device."
     })
   }
 
@@ -154,7 +156,8 @@ function PasswordSection() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFeedback(null)
-    const form = new FormData(event.currentTarget)
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
     const password = String(form.get("password") ?? "")
     const confirm = String(form.get("confirm") ?? "")
 
@@ -169,14 +172,16 @@ function PasswordSection() {
     }
 
     setBusy(true)
-    const { error } = await supabase.auth.updateUser({ password })
-    setBusy(false)
-
-    if (error) {
+    try {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw error
+    } catch {
       setFeedback({ kind: "error", text: "We could not update your password. Try again." })
       return
+    } finally {
+      setBusy(false)
     }
-    event.currentTarget.reset()
+    formElement.reset()
     setFeedback({ kind: "success", text: "Your password has been updated." })
   }
 

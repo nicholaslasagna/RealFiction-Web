@@ -281,6 +281,7 @@ export function Storefront({
         completed?: boolean
         message?: string
         error?: string
+        code?: string
       }
 
       // Fully covered by store credit — the order completed server-side with no
@@ -294,9 +295,10 @@ export function Storefront({
         window.location.href = json.checkoutUrl
         return
       }
-      // A terminal/mismatched/expired attempt (409) can never succeed again —
-      // drop it (memory + storage) so the next click starts a new intent.
-      if (response.status === 409) {
+      // The server closes attempts that fail during order setup. Keep the
+      // original ID for uncertain outcomes or a concurrent request in flight.
+      if ((response.status === 409 && json.code !== "checkout_already_in_progress") ||
+        (response.status === 503 && json.code === "checkout_not_started")) {
         clearCheckoutAttempt()
       }
       setCheckoutState(json.message ?? json.error ?? "This payment option is not ready yet.")

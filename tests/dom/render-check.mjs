@@ -279,8 +279,14 @@ try {
     // 7 available products x 4 durations.
     assert.equal(radios, 28)
     assert.equal((text(store.html).match(/Sales paused/g) ?? []).length, 0)
-    for (const rank of ["RealVIP", "RealSupporter"]) {
-      assert.ok(text(store.html).includes(`${rank} badge on your account`))
+    const copy = text(store.html).replace(/\s+/g, " ")
+    for (const [rank, tag] of [["RealVIP", "VIP"], ["RealSupporter", "SUP"]]) {
+      const start = copy.indexOf(`Your [${rank}] tag`)
+      assert.ok(start >= 0, `missing ${rank} description`)
+      const description = copy.slice(start, start + 220)
+      assert.match(description, /public chat across the network.*Java’s TAB list/)
+      assert.ok(description.includes(`Bedrock’s player list can show [${tag}]`))
+      assert.ok(description.includes("badge on your account"))
       assert.ok(store.html.includes(`aria-label="${rank} duration"`))
     }
   })

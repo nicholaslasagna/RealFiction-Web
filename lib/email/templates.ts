@@ -21,14 +21,14 @@ export type OrderEmailItem = {
   /** e.g. "3 Months" for a subscription tier; null for consumables. */
   durationLabel: string | null
   totalCents: number
-  /** Entitlement expiry after stacking, ISO string; null if not time-bound. */
+  /** Recorded entitlement expiry, ISO string; null if not time-bound. */
   expiresAt: string | null
 }
 
 export type OrderEmailData = {
   orderId: string
   purchasedAt: string
-  /** Minecraft account the perks were delivered to. */
+  /** Minecraft account linked at checkout. A later relink can change delivery. */
   deliveryUsername: string | null
   isGift: boolean
   giftRecipient: string | null
@@ -39,7 +39,7 @@ export type OrderEmailData = {
   storeCreditCents: number
   totalPaidCents: number
   currency: string
-  /** 'fulfilled' | 'paid' — what the customer should expect right now. */
+  /** Current order status, which can change while the email waits in the queue. */
   fulfillmentStatus: string
   supportEmail: string
   siteUrl: string
@@ -76,7 +76,11 @@ export function formatDate(value: string | null): string | null {
     month: "long",
     day: "numeric",
     year: "numeric",
-    timeZone: "UTC"
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZone: "UTC",
+    timeZoneName: "short"
   }).format(parsed)
 }
 
@@ -96,7 +100,9 @@ export function escapeHtml(value: string): string {
 
 function itemLine(item: OrderEmailItem): string {
   const parts = [item.name]
-  if (item.durationLabel) {
+  // Current snapshots include the exact number of days. Older ones can
+  // already carry a month or year label, or just the bare product name.
+  if (item.durationLabel && !/\b\d+\s+(?:days?|months?|years?)\)?\s*$/i.test(item.name)) {
     parts.push(`(${item.durationLabel})`)
   }
   if (item.quantity > 1) {
@@ -107,7 +113,25 @@ function itemLine(item: OrderEmailItem): string {
 
 function expiryLine(item: OrderEmailItem): string | null {
   const date = formatDate(item.expiresAt)
-  return date ? `Access through ${date}` : null
+  return date ? `Access expires ${date}` : null
+}
+
+function orderStatusLine(status: string): string {
+  switch (status) {
+    case "fulfilled":
+      // Fulfillment enqueues a game action. Only the server knows when it runs.
+      return "We’ve processed your order. Please allow a few minutes for perks to appear in game. If they’re missing, reply to this email for help."
+    case "paid":
+      return "We’ve received your payment and are preparing your perks for delivery."
+    case "refunded":
+      return "This order has been refunded. The amounts below show the original purchase."
+    case "chargeback":
+      return "A payment dispute affects this order. The amounts below show the original purchase."
+    case "cancelled":
+      return "This order was cancelled. You can check its status in your order history."
+    default:
+      return "Check your order history for the latest payment and delivery status."
+  }
 }
 
 /**
@@ -120,40 +144,38 @@ function expiryLine(item: OrderEmailItem): string | null {
  */
 export function buildOrderConfirmationEmail(data: OrderEmailData): EmailContent {
   const number = orderNumber(data.orderId)
-  const fulfilled = data.fulfillmentStatus === "fulfilled"
+  const status = data.fulfillmentStatus
+  const confirmed = status === "fulfilled" || status === "paid"
+  const showPayment = confirmed || status === "refunded" || status === "chargeback"
   const historyUrl = `${data.siteUrl.replace(/\/$/, "")}/account`
-
-  const deliveredTo = data.isGift
-    ? data.giftRecipient
-    : data.deliveryUsername
-
-  const subject = data.isGift
-    ? `Your RealFiction gift is on its way (${number})`
-    : `Order confirmed — ${number}`
-
-  const statusLine = fulfilled
-    ? "Your perks are active in-game now."
-    : "Payment received. Your perks are being delivered — this usually takes a moment, and they will be waiting next time you log in."
+  const account = data.isGift ? data.giftRecipient : data.deliveryUsername
+  const accountLabel = data.isGift ? "Gift for" : "Minecraft account at checkout"
+  const subject = !confirmed
+    ? `RealFiction order update — ${number}`
+    : data.isGift ? `RealFiction gift order confirmed — ${number}` : `Order confirmed — ${number}`
+  const heading = !confirmed ? "Order update" : data.isGift ? "Thanks for the gift!" : "Thanks for your support!"
+  const statusLine = orderStatusLine(status)
+  const placed = formatDate(data.purchasedAt) ?? "recently"
 
   // -- Plain text ------------------------------------------------------------
   const textLines: string[] = [
-    data.isGift ? "Thanks for the gift!" : "Thanks for your support!",
+    heading,
     "",
     statusLine,
     "",
     `Order ${number}`,
-    `Placed ${formatDate(data.purchasedAt) ?? "recently"}`,
+    `Placed ${placed}`,
     ""
   ]
 
-  if (deliveredTo) {
-    textLines.push(data.isGift ? `Gift for: ${deliveredTo}` : `Delivered to: ${deliveredTo}`, "")
+  if (account) {
+    textLines.push(`${accountLabel}: ${account}`, "")
   }
 
   textLines.push("Items")
   for (const item of data.items) {
     textLines.push(`  - ${itemLine(item)} — ${formatMoney(item.totalCents, data.currency)}`)
-    const expiry = expiryLine(item)
+    const expiry = confirmed && expiryLine(item)
     if (expiry) {
       textLines.push(`      ${expiry}`)
     }
@@ -172,14 +194,16 @@ export function buildOrderConfirmationEmail(data: OrderEmailData): EmailContent 
     paymentDueCents: data.totalPaidCents
   })
 
-  for (const line of accounting.lines) {
+  const totals = showPayment ? accounting.lines : []
+  const receipt = showPayment && accounting.externalPaidCents > 0 ? data.stripeReceiptUrl : null
+  for (const line of totals) {
     const amount = `${line.negative ? "-" : ""}${formatMoney(line.cents, data.currency)}`
     textLines.push(`${line.label}: ${amount}`)
   }
   textLines.push("")
 
-  if (data.stripeReceiptUrl) {
-    textLines.push(`Payment receipt: ${data.stripeReceiptUrl}`)
+  if (receipt) {
+    textLines.push(`Payment receipt: ${receipt}`)
   }
   textLines.push(`Order history: ${historyUrl}`)
   textLines.push("")
@@ -188,7 +212,7 @@ export function buildOrderConfirmationEmail(data: OrderEmailData): EmailContent 
   // -- HTML ------------------------------------------------------------------
   const itemRows = data.items
     .map((item) => {
-      const expiry = expiryLine(item)
+      const expiry = confirmed && expiryLine(item)
       return `
         <tr>
           <td style="padding:12px 0;border-bottom:1px solid #1e3244;color:#f6f4ef;">
@@ -207,7 +231,7 @@ export function buildOrderConfirmationEmail(data: OrderEmailData): EmailContent 
 
   // Same lines, same order, same labels as the plain-text part above: both come
   // from the one accounting function, so they cannot disagree.
-  const totalsRows = accounting.lines
+  const totalsRows = totals
     .map((line) =>
       row(
         line.label,
@@ -222,16 +246,16 @@ export function buildOrderConfirmationEmail(data: OrderEmailData): EmailContent 
 <body style="margin:0;padding:24px;background:#021429;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
   <table role="presentation" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;width:100%;">
     <tr><td style="padding-bottom:16px;">
-      <div style="font-size:22px;font-weight:700;color:#f6f4ef;">${escapeHtml(data.isGift ? "Thanks for the gift!" : "Thanks for your support!")}</div>
+      <div style="font-size:22px;font-weight:700;color:#f6f4ef;">${escapeHtml(heading)}</div>
       <div style="margin-top:8px;color:#9db3c4;font-size:15px;line-height:22px;">${escapeHtml(statusLine)}</div>
     </td></tr>
     <tr><td style="padding:16px;background:#07203a;border-radius:8px;">
       <div style="color:#9db3c4;font-size:13px;">Order</div>
       <div style="color:#f6f4ef;font-size:18px;font-weight:600;">${escapeHtml(number)}</div>
-      <div style="color:#9db3c4;font-size:13px;margin-top:4px;">Placed ${escapeHtml(formatDate(data.purchasedAt) ?? "recently")}</div>
+      <div style="color:#9db3c4;font-size:13px;margin-top:4px;">Placed ${escapeHtml(placed)}</div>
       ${
-        deliveredTo
-          ? `<div style="color:#9db3c4;font-size:13px;margin-top:8px;">${escapeHtml(data.isGift ? "Gift for" : "Delivered to")}: <span style="color:#f6f4ef;">${escapeHtml(deliveredTo)}</span></div>`
+        account
+          ? `<div style="color:#9db3c4;font-size:13px;margin-top:8px;">${escapeHtml(accountLabel)}: <span style="color:#f6f4ef;">${escapeHtml(account)}</span></div>`
           : ""
       }
     </td></tr>
@@ -241,8 +265,8 @@ export function buildOrderConfirmationEmail(data: OrderEmailData): EmailContent 
     <tr><td style="padding-top:24px;">
       <a href="${escapeHtml(historyUrl)}" style="display:inline-block;background:#f2c14e;color:#021429;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:6px;">View your orders</a>
       ${
-        data.stripeReceiptUrl
-          ? `<a href="${escapeHtml(data.stripeReceiptUrl)}" style="display:inline-block;margin-left:12px;color:#9db3c4;text-decoration:underline;padding:12px 0;">Payment receipt</a>`
+        receipt
+          ? `<a href="${escapeHtml(receipt)}" style="display:inline-block;margin-left:12px;color:#9db3c4;text-decoration:underline;padding:12px 0;">Payment receipt</a>`
           : ""
       }
     </td></tr>

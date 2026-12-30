@@ -21,8 +21,20 @@ type DeliveryRow = {
 type RpcCall = { fn: string; args: Record<string, unknown> }
 
 let failingRpc: string | null = null
+let failingRead: string | null = null
+let providerExpiry: string | null = new Date(Date.now() + 23 * 3600_000).toISOString()
+
+const item = {
+  id: "line-1",
+  quantity: 1,
+  total_cents: 499,
+  product_snapshot: { name: "RealVIP", slug: "realvip-1m" }
+}
 
 function fakeSupabase(rows: DeliveryRow[], calls: RpcCall[]) {
+  const read = (table: string, data: unknown) => table === failingRead
+    ? { data: null, error: { message: "temporary read error for buyer@example.test" } }
+    : { data, error: null }
   return {
     rpc: async (fn: string, args: Record<string, unknown>) => {
       calls.push({ fn, args })
@@ -32,28 +44,29 @@ function fakeSupabase(rows: DeliveryRow[], calls: RpcCall[]) {
       if (fn === failingRpc) {
         return { data: null, error: { message: "db unavailable" } }
       }
+      if (fn === "begin_email_provider_attempt") {
+        return { data: providerExpiry, error: null }
+      }
       return { data: null, error: null }
     },
-    from: () => ({
+    from: (table: string) => ({
       select: () => ({
-        eq: () => ({
-          maybeSingle: async () => ({
-            data: {
-              id: "order-1",
-              status: "fulfilled",
-              minecraft_username: "Tester",
-              gifted_to_minecraft_username: null,
-              subtotal_cents: 499,
-              store_credit_applied_cents: 0,
-              payment_due_cents: 499,
-              total_cents: 499,
-              currency: "USD",
-              created_at: "2026-07-19T00:00:00Z",
-              stripe_receipt_url: "https://pay.stripe.com/receipts/abc"
-            }
+        eq: () => table === "order_items" ? read(table, [item]) : {
+          maybeSingle: async () => read(table, {
+            id: "order-1",
+            status: "fulfilled",
+            minecraft_username: "Tester",
+            gifted_to_minecraft_username: null,
+            subtotal_cents: 499,
+            store_credit_applied_cents: 0,
+            payment_due_cents: 499,
+            total_cents: 499,
+            currency: "USD",
+            created_at: "2026-07-19T00:00:00Z",
+            stripe_receipt_url: "https://pay.stripe.com/receipts/abc"
           })
-        }),
-        in: async () => ({ data: [] })
+        },
+        in: async () => read(table, [{ order_item_id: item.id, expires_at: "2026-08-18T12:00:00Z" }])
       })
     })
   }
@@ -119,6 +132,76 @@ test("a claimed delivery is sent and marked sent with the provider message id", 
   assert.ok(marked, "must mark sent")
   assert.equal(marked?.args.p_provider_message_id, "resend-abc")
   assert.equal(marked?.args.p_provider_status_code, 200)
+  const payload = JSON.parse(resend.sent[0].body)
+  assert.equal(payload.from, ENV.EMAIL_FROM)
+  assert.match(payload.text, /RealVIP \(30 days\)/)
+  assert.match(payload.text, /https:\/\/pay\.stripe\.com\/receipts\/abc/)
+  assert.match(payload.html, /mailto:support@realfiction\.live/)
+})
+
+for (const table of ["orders", "order_items", "entitlements"]) {
+  test(`a temporary ${table} read failure retries instead of dropping or sending an incomplete confirmation`, async (t) => {
+    supabaseCalls = []
+    queueRows = [ORDER_ROW]
+    failingRead = table
+    t.after(() => { failingRead = null })
+    const resend = resendStub(200)
+    const result = await processEmailQueue(ENV, { fetchImpl: resend.impl })
+    assert.equal(result.retried, 1)
+    assert.equal(resend.sent.length, 0)
+    assert.equal(supabaseCalls.some(c => c.fn === "begin_email_provider_attempt"), false)
+    const failure = supabaseCalls.find(c => c.fn === "mark_email_failed")
+    assert.equal(failure?.args.p_retryable, true)
+    assert.doesNotMatch(JSON.stringify(failure), /buyer@example\.test/)
+    failingRead = null
+    assert.equal((await processEmailQueue(ENV, { fetchImpl: resend.impl })).sent, 1)
+    assert.match(JSON.parse(resend.sent[0].body).text, /RealVIP/)
+  })
+}
+
+test("an exception rendering one message retries only that row and sends the next confirmation", async () => {
+  supabaseCalls = []
+  queueRows = [
+    { ...ORDER_ROW, id: "broken", template: "refund_confirmation", params: { currency: "bad-currency" } },
+    ORDER_ROW
+  ]
+  const resend = resendStub(200)
+  const result = await processEmailQueue(ENV, { fetchImpl: resend.impl })
+  assert.equal(result.retried, 1)
+  assert.equal(result.sent, 1)
+  assert.equal(resend.sent.length, 1)
+  assert.equal(supabaseCalls.find(c => c.fn === "mark_email_failed")?.args.p_delivery_id, "broken")
+  assert.equal(supabaseCalls.find(c => c.fn === "mark_email_sent")?.args.p_delivery_id, ORDER_ROW.id)
+})
+
+test("a failed status write is not counted as a successful park and the next row still sends", async (t) => {
+  supabaseCalls = []
+  failingRpc = "mark_email_failed"
+  t.after(() => { failingRpc = null })
+  queueRows = [{ ...ORDER_ROW, id: "broken", template: "unknown" }, ORDER_ROW]
+  const resend = resendStub(200)
+  const result = await processEmailQueue(ENV, { fetchImpl: resend.impl })
+  assert.equal(result.parked, 0)
+  assert.equal(result.uncertain, 1)
+  assert.equal(result.sent, 1)
+  assert.equal(resend.sent.length, 1)
+})
+
+test("bare names get the same exact terms as the store and missing overrides default to Support", async (t) => {
+  const oldSlug = item.product_snapshot.slug
+  t.after(() => { item.product_snapshot.slug = oldSlug })
+  for (const [months, days] of [[1, 30], [3, 90], [6, 180], [12, 365]]) {
+    supabaseCalls = []
+    queueRows = [ORDER_ROW]
+    item.product_snapshot.slug = `realvip-${months}m`
+    const resend = resendStub(200)
+    await processEmailQueue({ ...ENV, EMAIL_FROM: "", EMAIL_SUPPORT_ADDRESS: "  " }, { fetchImpl: resend.impl })
+    const payload = JSON.parse(resend.sent[0].body)
+    assert.equal(payload.reply_to, "support@realfiction.live")
+    assert.equal(payload.from, "RealFiction <support@realfiction.live>")
+    assert.ok(payload.text.includes(`RealVIP (${days} days)`))
+    assert.ok(payload.html.includes(`RealVIP (${days} days)`))
+  }
 })
 
 test("the SAME deterministic idempotency key is sent to Resend every attempt", async () => {
@@ -286,6 +369,32 @@ test("the provider window opens ONLY when a real request is dispatched", async (
   const begin = supabaseCalls.findIndex((c) => c.fn === "begin_email_provider_attempt")
   assert.ok(begin >= 0, "the window is opened before dispatch")
 })
+
+for (const scenario of ["error", "missing", "invalid", "expired"]) {
+  test(`provider window ${scenario} prevents dispatch`, async (t) => {
+    supabaseCalls = []
+    queueRows = [ORDER_ROW]
+    const original = providerExpiry
+    t.after(() => {
+      failingRpc = null
+      providerExpiry = original
+    })
+    if (scenario === "error") failingRpc = "begin_email_provider_attempt"
+    if (scenario === "missing") providerExpiry = null
+    if (scenario === "invalid") providerExpiry = "not-a-date"
+    if (scenario === "expired") providerExpiry = new Date(Date.now() - 1000).toISOString()
+    const resend = resendStub(200)
+    const result = await processEmailQueue(ENV, { fetchImpl: resend.impl })
+    assert.equal(resend.sent.length, 0)
+    if (scenario === "expired") {
+      assert.equal(result.uncertain, 1)
+      assert.ok(supabaseCalls.some(c => c.fn === "mark_email_uncertain"))
+    } else {
+      assert.equal(result.retried, 1)
+      assert.equal(supabaseCalls.find(c => c.fn === "mark_email_failed")?.args.p_retryable, true)
+    }
+  })
+}
 
 test("missing configuration never opens a provider window", async () => {
   supabaseCalls = []

@@ -32,6 +32,7 @@ import {
 } from "./gift-card-templates"
 import { openClaimSecret } from "../gift-card/crypto"
 import { buildCashRedemptionAdminReviewEmail } from "./cash-redemption-admin-template"
+import { TERM_DAYS } from "../store/access-view"
 
 export type ProcessorEnv = {
   SUPABASE_URL?: string
@@ -71,20 +72,15 @@ export type ProcessorResult = {
   retried: number
   parked: number
   unconfigured: number
-  /** Dispatched but unproven — awaiting a same-key retry or manual review. */
+  /** Delivery or its recorded status could not be confirmed. */
   uncertain: number
 }
 
-const DURATION_LABELS: Record<string, string> = {
-  "1m": "1 Month",
-  "3m": "3 Months",
-  "6m": "6 Months",
-  "12m": "1 Year"
-}
-
 function durationLabelFor(slug: string): string | null {
-  const match = slug.match(/-(1m|3m|6m|12m)$/)
-  return match ? DURATION_LABELS[match[1]] ?? null : null
+  const match = slug.match(/-(1|3|6|12)m$/)
+  if (!match) return null
+  const months = Number(match[1]) as keyof typeof TERM_DAYS
+  return `${TERM_DAYS[months]} days`
 }
 
 function supabaseFor(env: ProcessorEnv): SupabaseClient | null {
@@ -96,10 +92,6 @@ function supabaseFor(env: ProcessorEnv): SupabaseClient | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
-/**
- * Renders one delivery. Returns null when the row can never be rendered (e.g.
- * its order vanished), which the caller treats as a permanent failure.
- */
 /** Templates whose destination is configuration rather than a stored address. */
 const ADMIN_TEMPLATES = new Set(["cash_redemption_admin_review"])
 
@@ -121,6 +113,7 @@ export function resolveDestination(
   return configured ? configured : null
 }
 
+/** Return null for a permanently missing resource. Throw for a retryable read or render failure. */
 async function renderDelivery(
   supabase: SupabaseClient,
   row: DeliveryRow,
@@ -189,13 +182,14 @@ async function renderDelivery(
     // THE ONLY PLACE THE SECRET IS OPENED. The outbox row carries the card id,
     // not the secret: a queue row is retried, logged, and read by staff, and a
     // long-lived claim credential must not live in one.
-    const { data: credential } = await supabase
+    const { data: credential, error } = await supabase
       .from("gift_card_claim_credentials")
       .select("delivery_ciphertext")
       .eq("gift_card_id", cardId)
       .eq("state", "active")
       .maybeSingle()
 
+    if (error) throw new Error("credential_read_failed")
     const ciphertext = credential?.delivery_ciphertext
     if (typeof ciphertext !== "string" || !ciphertext) {
       // No active credential: the card was rotated or voided between queueing
@@ -298,7 +292,7 @@ async function renderDelivery(
     return null
   }
 
-  const { data: order } = await supabase
+  const { data: order, error: orderError } = await supabase
     .from("orders")
     .select(
       "id,status,minecraft_username,gifted_to_minecraft_username,subtotal_cents,discount_cents,store_credit_applied_cents,payment_due_cents,total_cents,currency,created_at,stripe_receipt_url"
@@ -306,33 +300,37 @@ async function renderDelivery(
     .eq("id", row.order_id)
     .maybeSingle()
 
+  if (orderError) throw new Error("order_read_failed")
   if (!order) {
     return null
   }
 
-  const { data: items } = await supabase
+  const { data: items, error: itemsError } = await supabase
     .from("order_items")
     .select("id,quantity,total_cents,product_snapshot")
     .eq("order_id", row.order_id)
 
-  const itemIds = (items ?? []).map((item) => item.id as string)
-  const { data: entitlements } = itemIds.length
-    ? await supabase.from("entitlements").select("order_item_id,expires_at").in("order_item_id", itemIds)
-    : { data: [] as Array<{ order_item_id: string; expires_at: string | null }> }
+  if (itemsError || !items?.length) throw new Error("order_items_unavailable")
+  const itemIds = items.map((item) => item.id as string)
+  const { data: entitlements, error: entitlementsError } = await supabase
+    .from("entitlements")
+    .select("order_item_id,expires_at")
+    .in("order_item_id", itemIds)
+  if (entitlementsError || !entitlements) throw new Error("entitlements_read_failed")
 
   const expiryByItem = new Map<string, string | null>()
-  for (const entitlement of entitlements ?? []) {
+  for (const entitlement of entitlements) {
     expiryByItem.set(
       entitlement.order_item_id as string,
       (entitlement.expires_at as string | null) ?? null
     )
   }
 
-  const emailItems: OrderEmailItem[] = (items ?? []).map((item) => {
+  const emailItems: OrderEmailItem[] = items.map((item) => {
     const snapshot = (item.product_snapshot ?? {}) as { name?: string; slug?: string }
     const slug = snapshot.slug ?? ""
     return {
-      name: snapshot.name ?? slug ?? "RealFiction item",
+      name: snapshot.name || slug || "RealFiction item",
       quantity: Number(item.quantity ?? 1),
       durationLabel: durationLabelFor(slug),
       totalCents: Number(item.total_cents ?? 0),
@@ -360,34 +358,123 @@ async function renderDelivery(
   })
 }
 
-/**
- * Drains a bounded batch of due deliveries.
- *
- * Never throws. Returns counts for logging; the caller (a cron handler) has
- * nothing to decide based on the result.
- */
-export async function processEmailQueue(
-  env: ProcessorEnv,
-  options: { batchSize?: number; workerId?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {}
-): Promise<ProcessorResult> {
-  const result: ProcessorResult = { claimed: 0, sent: 0, retried: 0, parked: 0, unconfigured: 0, uncertain: 0 }
-  const supabase = supabaseFor(env)
+type ProcessorOptions = { batchSize?: number; workerId?: string; fetchImpl?: typeof fetch; timeoutMs?: number }
 
-  if (!supabase) {
-    // Without a database binding there is nothing to claim; leave the queue
-    // untouched so a later run picks it up.
-    console.warn("email_processor_no_database_binding")
-    return result
+async function processDelivery(
+  supabase: SupabaseClient,
+  row: DeliveryRow,
+  env: ProcessorEnv,
+  options: ProcessorOptions
+): Promise<Exclude<keyof ProcessorResult, "claimed">> {
+  // Supabase reports most database failures through the returned error.
+  // Only report a recorded outcome once the update succeeds.
+  const record = async (name: string, args: Record<string, unknown>) => {
+    const { error } = await supabase.rpc(name, { p_delivery_id: row.id, ...args })
+    if (error) throw new Error("email_status_write_failed")
   }
 
-  const fetchImpl = options.fetchImpl ?? fetch
-  const workerId = options.workerId ?? `cron-${Date.now().toString(36)}`
+  const destination = resolveDestination(row, env)
+  if (!env.RESEND_API_KEY?.trim() || destination === null) {
+    if (destination === null) console.error("email_admin_destination_unconfigured")
+    await record("mark_email_unconfigured", { p_retry_seconds: 300 })
+    return "unconfigured"
+  }
 
+  // Only failures before dispatch are safe to retry as definite failures.
+  // The error category must never include a database message or a claim secret.
+  let content
+  let expiresAt = NaN
+  let category = "render_unavailable"
   try {
+    content = await renderDelivery(supabase, row, env)
+    if (content) {
+      category = "provider_window_unavailable"
+      const { data, error } = await supabase.rpc("begin_email_provider_attempt", { p_delivery_id: row.id })
+      expiresAt = typeof data === "string" ? Date.parse(data) : NaN
+      if (error || !Number.isFinite(expiresAt)) throw new Error(category)
+    }
+  } catch {
+    await record("mark_email_failed", { p_error: category, p_retryable: true, p_diagnostic_category: category })
+    return "retried"
+  }
+
+  if (!content) {
+    await record("mark_email_failed", {
+      p_error: "render_failed", p_retryable: false, p_diagnostic_category: "render_failed"
+    })
+    return "parked"
+  }
+
+  // A retry may have been claimed just before the provider window closed.
+  if (expiresAt <= Date.now()) {
+    await record("mark_email_uncertain", { p_category: "idempotency_window_expired" })
+    return "uncertain"
+  }
+
+  const attempt = await sendProviderEmail(
+    {
+      to: destination,
+      subject: content.subject,
+      text: content.text,
+      html: content.html,
+      idempotencyKey: row.idempotency_key
+    },
+    {
+      apiKey: env.RESEND_API_KEY,
+      from: env.EMAIL_FROM?.trim() || "RealFiction <support@realfiction.live>",
+      replyTo: env.EMAIL_SUPPORT_ADDRESS?.trim() || "support@realfiction.live",
+      fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs
+    }
+  )
+
+  if (attempt.kind === "accepted") {
+    try {
+      await record("mark_email_sent", {
+        p_provider_message_id: attempt.providerMessageId,
+        p_provider_status_code: attempt.status
+      })
+    } catch {
+      // Retry promptly with the same key only while Resend can deduplicate it.
+      await record("mark_email_uncertain", { p_category: "accepted_persist_failed" })
+      return "uncertain"
+    }
+    console.info("email_sent", { delivery_id: row.id, template: row.template })
+    return "sent"
+  }
+
+  if (attempt.kind === "ambiguous") {
+    await record("mark_email_uncertain", { p_category: attempt.category })
+    return "uncertain"
+  }
+
+  await record("mark_email_failed", {
+    p_error: attempt.error,
+    p_retryable: attempt.kind === "retryable",
+    p_provider_status_code: attempt.status,
+    p_diagnostic_category: attempt.category,
+    p_retry_after_seconds: attempt.kind === "retryable" ? attempt.retryAfterSeconds : null
+  })
+  return attempt.kind === "retryable" ? "retried" : "parked"
+}
+
+/** Drain a bounded batch. Each delivery is isolated from failures in its neighbors. */
+export async function processEmailQueue(
+  env: ProcessorEnv,
+  options: ProcessorOptions = {}
+): Promise<ProcessorResult> {
+  const result: ProcessorResult = { claimed: 0, sent: 0, retried: 0, parked: 0, unconfigured: 0, uncertain: 0 }
+  try {
+    const supabase = supabaseFor(env)
+    if (!supabase) {
+      console.warn("email_processor_no_database_binding")
+      return result
+    }
+
     const { data, error } = await supabase.rpc("claim_due_email_deliveries", {
       p_limit: options.batchSize ?? EMAIL_BATCH_SIZE,
       p_lease_seconds: EMAIL_LEASE_SECONDS,
-      p_worker: workerId
+      p_worker: options.workerId ?? `cron-${Date.now().toString(36)}`
     })
 
     if (error) {
@@ -397,116 +484,14 @@ export async function processEmailQueue(
 
     const rows = (data ?? []) as DeliveryRow[]
     result.claimed = rows.length
-
     for (const row of rows) {
-      // Config-missing is an operator state, not a delivery failure: park it
-      // briefly WITHOUT consuming the attempt budget so the queue survives
-      // until the binding is added.
-      if (!env.RESEND_API_KEY?.trim()) {
-        await supabase.rpc("mark_email_unconfigured", { p_delivery_id: row.id, p_retry_seconds: 300 })
-        result.unconfigured++
-        continue
-      }
-
-      // ADMIN templates carry an empty recipient by design; their destination
-      // is configuration, not data. Resolve it before anything is rendered.
-      const destination = resolveDestination(row, env)
-      if (destination === null) {
-        // Configured-missing is an operator state, not a delivery failure.
-        // Park it WITHOUT consuming the attempt budget, exactly as a missing
-        // API key is parked, so the alert survives until the binding exists.
-        console.error("email_admin_destination_unconfigured", { template: row.template })
-        await supabase.rpc("mark_email_unconfigured", { p_delivery_id: row.id, p_retry_seconds: 300 })
-        result.unconfigured++
-        continue
-      }
-
-      const content = await renderDelivery(supabase, row, env)
-
-      if (!content) {
-        await supabase.rpc("mark_email_failed", {
-          p_delivery_id: row.id,
-          p_error: "render_failed",
-          p_retryable: false,
-          p_provider_status_code: null,
-          p_diagnostic_category: "render_failed",
-          p_retry_after_seconds: null
-        })
-        result.parked++
-        continue
-      }
-
-      // Opens the provider-idempotency window on the FIRST real dispatch.
-      // Nothing above this line has contacted Resend, so a delivery that never
-      // reached the provider never starts a deadline.
-      await supabase.rpc("begin_email_provider_attempt", { p_delivery_id: row.id })
-
-      const attempt = await sendProviderEmail(
-        {
-          to: destination,
-          subject: content.subject,
-          text: content.text,
-          html: content.html,
-          // The SAME deterministic key on every retry, which is what makes
-          // duplicate suppression work inside the provider window.
-          idempotencyKey: row.idempotency_key
-        },
-        {
-          apiKey: env.RESEND_API_KEY,
-          from: env.EMAIL_FROM?.trim() || "RealFiction <orders@realfiction.live>",
-          replyTo: env.EMAIL_SUPPORT_ADDRESS?.trim() || "support@realfiction.live",
-          fetchImpl,
-          timeoutMs: options.timeoutMs
-        }
-      )
-
-      if (attempt.kind === "accepted") {
-        const { error: persistError } = await supabase.rpc("mark_email_sent", {
-          p_delivery_id: row.id,
-          p_provider_message_id: attempt.providerMessageId,
-          p_provider_status_code: attempt.status
-        })
-
-        if (persistError) {
-          // Resend accepted it but we could not record that. The delivery is
-          // ambiguous from our side: retry promptly with the same key while the
-          // window is open, so the provider suppresses the duplicate.
-          await supabase.rpc("mark_email_uncertain", {
-            p_delivery_id: row.id,
-            p_category: "accepted_persist_failed"
-          })
-          result.uncertain++
-          continue
-        }
-
-        // Log the delivery only — never the recipient, body, or provider blob.
-        console.info("email_sent", { delivery_id: row.id, template: row.template })
-        result.sent++
-        continue
-      }
-
-      if (attempt.kind === "ambiguous") {
-        await supabase.rpc("mark_email_uncertain", {
-          p_delivery_id: row.id,
-          p_category: attempt.category
-        })
+      try {
+        const outcome = await processDelivery(supabase, row, env, options)
+        result[outcome]++
+      } catch {
+        // No second dispatch. A later claim can recover the expired lease.
+        console.error("email_delivery_state_unknown", { delivery_id: row.id })
         result.uncertain++
-        continue
-      }
-
-      await supabase.rpc("mark_email_failed", {
-        p_delivery_id: row.id,
-        p_error: attempt.error,
-        p_retryable: attempt.kind === "retryable",
-        p_provider_status_code: attempt.status,
-        p_diagnostic_category: attempt.category,
-        p_retry_after_seconds: attempt.kind === "retryable" ? attempt.retryAfterSeconds : null
-      })
-
-            if (attempt.kind === "retryable") {
-        result.retried++
-      } else {
-        result.parked++
       }
     }
   } catch {

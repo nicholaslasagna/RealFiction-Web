@@ -103,9 +103,9 @@ export async function POST(request: Request) {
   }
 
   let step = "init"
-  // Hoisted so the outer catch can clean up. `sessionAttached` is the safety
-  // interlock: once a Stripe session is persisted, money may already have
-  // moved and the reservation must NOT be released on our say-so.
+  // Once the order has a provider session, publishing its URL to retries
+  // could succeed even if the response is lost. Leave session-backed
+  // reservations to the webhook and reconciliation paths.
   let createdOrderId: string | null = null
   let reservedCreditCents = 0
   let sessionAttached = false
@@ -271,21 +271,43 @@ export async function POST(request: Request) {
       )
     }
 
-    step = "create_order"
-    const orderId = await createPendingOrder(parsed.data, lines, user, {
-      minecraftUsername: link.username,
-      minecraftUuid: link.uuid,
-      giftRecipient: null,
-      isGift: false,
-      source: "linked_account",
-      provider: effectiveProvider,
-      discountCents: 0,
-      buyerEmail: buyerEmail.email,
-      storeCreditCents: creditCents,
-      paymentDueCents: dueCents
-    })
-    step = "attach_attempt"
-    await attachCheckoutAttemptOrder(attempt.claimId, orderId)
+    // Only the creator reaches this block. Keep its cleanup strictly before
+    // any credit operation or provider call. An unattached order cannot rely
+    // on the order-status trigger to release the active-cart lock.
+    let orderId: string | null = null
+    try {
+      step = "create_order"
+      orderId = await createPendingOrder(parsed.data, lines, user, {
+        minecraftUsername: link.username,
+        minecraftUuid: link.uuid,
+        giftRecipient: null,
+        isGift: false,
+        source: "linked_account",
+        provider: effectiveProvider,
+        discountCents: 0,
+        buyerEmail: buyerEmail.email,
+        storeCreditCents: creditCents,
+        paymentDueCents: dueCents
+      })
+      step = "attach_attempt"
+      await attachCheckoutAttemptOrder(attempt.claimId, orderId)
+    } catch (error) {
+      if (orderId) await cancelOrder(orderId).catch(() => undefined)
+      await closeCheckoutAttempt(attempt.claimId, "order_setup_failed").catch(() => undefined)
+      if (step === "create_order" && error instanceof Error) {
+        if (error.message === "store_access_overlap") {
+          return safeJsonError("You already have access or a pending checkout for this item. Check your orders.", 409)
+        }
+        if (error.message === "store_delivery_identity") {
+          return safeJsonError("Please verify your linked Minecraft account before continuing.", 409)
+        }
+      }
+      console.error("checkout_order_setup_failed", { ...baseLog, step })
+      return Response.json(
+        { error: "We couldn’t start checkout. Nothing was charged. Please try again shortly.", code: "checkout_not_started" },
+        { status: 503, headers: { "Retry-After": "30" } }
+      )
+    }
 
     createdOrderId = orderId
     reservedCreditCents = creditCents
@@ -385,18 +407,8 @@ export async function POST(request: Request) {
 
     return Response.json({ checkoutUrl: result.checkoutUrl, orderId })
   } catch (error) {
-    if (step === "create_order" && error instanceof Error) {
-      if (error.message === "store_access_overlap") {
-        return safeJsonError("You already have access or a pending checkout for this item. Check your orders.", 409)
-      }
-      if (error.message === "store_delivery_identity") {
-        return safeJsonError("Please verify your linked Minecraft account before continuing.", 409)
-      }
-    }
-    // Fail CLOSED. A guard that could not be evaluated means duplicate-payment
-    // protection is not in force, so we refuse rather than degrade. By
-    // construction every guard runs BEFORE order creation, credit reservation,
-    // and any Stripe call, so a 503 here means none of those happened.
+    // A guard can fail on a competing attempt or while persisting a provider
+    // session. Never close that claim or release its funds here.
     if (error instanceof CheckoutGuardUnavailableError) {
       console.error("checkout_guard_unavailable", { ...baseLog, step, guard: error.guard })
       return Response.json(
@@ -411,10 +423,7 @@ export async function POST(request: Request) {
     // balance) against a pending order that would never be paid, with nothing
     // to release it. Found by driving the real route with a failing Stripe.
     //
-    // Only safe because no session was persisted: `sessionAttached` is false on
-    // every path that reaches here, so Stripe cannot have collected anything.
-    // The existing evidence-based rule is unchanged — a session-backed
-    // reservation is still never released here.
+    // Never release a reservation once the session URL could be published.
     if (createdOrderId && !sessionAttached) {
       if (reservedCreditCents > 0) {
         await releaseStoreCredit(createdOrderId).catch(() => undefined)

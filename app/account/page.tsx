@@ -7,6 +7,7 @@ import Link from "next/link"
 import { ArrowUpRight } from "lucide-react"
 
 import { AccountAuthCard } from "@/components/account-auth-card"
+import { AccountMailNotice } from "@/components/account-mail"
 import { AccountEconomyCard } from "@/components/account-economy-card"
 import { AccountLinkCard } from "@/components/account-link-card"
 import { AccountSignOutButton } from "@/components/account-sign-out-button"
@@ -364,6 +365,7 @@ export default async function AccountPage() {
           </div>
         </header>
 
+        <AccountMailNotice />
         {user ? <SignedInAccount userId={user.id} /> : <SignedOutAccount />}
       </div>
     </section>

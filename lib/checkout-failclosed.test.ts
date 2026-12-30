@@ -43,6 +43,9 @@ const calls = {
 let claimShouldThrow = true
 let drift: Record<string, unknown> = {}
 let createError = ""
+let failAt: "attach_attempt" | "session_rpc_error" | "session_response_lost" | null = null
+let providerResponds = false
+const cleanup: string[] = []
 let freeLines = false
 let creditBalanceCents = 0
 let creditCompletionOk = true
@@ -80,7 +83,7 @@ mock.module("@/lib/store-server", {
       }
       return claimResult
     },
-    closeCheckoutAttempt: async () => {},
+    closeCheckoutAttempt: async (id: string) => { cleanup.push(`close:${id}`) },
     // Upgrade surface. Defaults are the "no upgrade" path; individual tests
     // override via the mutable holders below.
     findAlreadyOwned: async () => alreadyOwned,
@@ -94,10 +97,15 @@ mock.module("@/lib/store-server", {
     releaseUpgradeCredit: async () => {
       calls.releaseUpgradeCredit++
     },
-    attachCheckoutSession: async () => true,
+    attachCheckoutSession: async () => {
+      if (failAt === "session_rpc_error") throw new FakeGuardError("attach_checkout_session")
+      if (failAt === "session_response_lost") throw new Error("Lost session response")
+      return true
+    },
     countRecentCheckoutAttempts: async () => 0,
     attachCheckoutAttemptOrder: async () => {
       calls.attachAttempt++
+      if (failAt === "attach_attempt") throw new FakeGuardError("attach_checkout_attempt_order")
     },
     createPendingOrder: async () => {
       calls.createPendingOrder++
@@ -150,12 +158,12 @@ mock.module("@/lib/store-server", {
     }),
     getOrderStatus: async () => "pending",
     attachProviderSession: async () => {},
-    cancelOrder: async () => {},
+    cancelOrder: async (id: string) => { cleanup.push(`cancel:${id}`) },
     completeStoreCreditOnlyOrder: async () => {
       calls.completeStoreCredit++
       return creditCompletionOk
     },
-    releaseStoreCredit: async () => {}
+    releaseStoreCredit: async (id: string) => { cleanup.push(`release:${id}`) }
   }
 })
 
@@ -185,6 +193,12 @@ mock.module("@/lib/supabase/server", {
 globalThis.fetch = (async (input: unknown) => {
   if (isStripeRequest(input)) {
     calls.stripeFetch++
+    if (providerResponds) {
+      return Response.json({
+        id: "cs_live_fixture", url: "https://checkout.stripe.com/fixture",
+        expires_at: Math.floor(Date.now() / 1000) + 3600
+      })
+    }
   }
   throw new Error("no network in tests")
 }) as typeof fetch
@@ -472,6 +486,10 @@ test("an empty items array is rejected by the schema before any work", async () 
 
 function reset() {
   claimShouldThrow = false
+  createError = ""
+  failAt = null
+  providerResponds = false
+  cleanup.length = 0
   // Earlier tests mutate the shared claim result to exercise attempt states;
   // restore a fresh attempt so these start from a clean checkout.
   claimResult = {
@@ -663,6 +681,7 @@ test("a database access or identity conflict stops checkout before reserving cre
       const response = await POST(checkoutRequest({ ...VALID_BODY, applyStoreCredit: true }))
       assert.equal(response.status, 409)
       assert.doesNotMatch((await response.json()).error, /store_/)
+      assert.deepEqual(cleanup.splice(0), ["close:claim-1"])
     }
     assert.equal(calls.stripeFetch + calls.reserveStoreCredit, 0)
   } finally {
@@ -676,4 +695,55 @@ test("a concurrent ordinary attempt without its order yet cannot become a second
   const response = await POST(checkoutRequest(VALID_BODY))
   assert.equal(response.status, 409)
   assert.equal(calls.createPendingOrder + calls.stripeFetch + calls.reserveStoreCredit, 0)
+  assert.deepEqual(cleanup, [])
 })
+
+for (const stage of ["create_order", "attach_attempt"] as const) {
+  test(`a failed ${stage} releases only this checkout and a fresh retry starts payment once`, async () => {
+    reset()
+    creditBalanceCents = 150
+    providerResponds = true
+    if (stage === "create_order") createError = "private database error"
+    else failAt = "attach_attempt"
+    const body = { ...VALID_BODY, applyStoreCredit: true }
+    const response = await POST(checkoutRequest(body))
+    assert.equal(response.status, 503)
+    const json = await response.json()
+    assert.equal(json.code, "checkout_not_started")
+    assert.doesNotMatch(json.error, /private|database|attach_checkout/)
+    assert.deepEqual(cleanup, stage === "create_order"
+      ? ["close:claim-1"]
+      : ["cancel:order-should-not-exist", "close:claim-1"])
+    assert.equal(calls.reserveStoreCredit + calls.stripeFetch + calls.completeStoreCredit, 0)
+
+    createError = ""
+    failAt = null
+    claimResult = { ...claimResult, claimId: "claim-2" }
+    const retry = await POST(checkoutRequest({ ...body, checkoutAttemptId: crypto.randomUUID() }))
+    assert.equal(retry.status, 200)
+    assert.equal((await retry.json()).checkoutUrl, "https://checkout.stripe.com/fixture")
+    assert.equal(calls.stripeFetch, 1)
+    assert.equal(calls.reserveStoreCredit, 1)
+  })
+}
+
+for (const stage of ["session_rpc_error", "session_response_lost"] as const) {
+  test(`an ambiguous ${stage} preserves the session, hold and attempt on a concurrent retry`, async () => {
+    reset()
+    creditBalanceCents = 150
+    providerResponds = true
+    failAt = stage
+    const body = { ...VALID_BODY, applyStoreCredit: true }
+    const response = await POST(checkoutRequest(body))
+    assert.ok(response.status >= 500)
+    assert.notEqual((await response.json()).code, "checkout_not_started")
+    claimResult = { ...claimResult, status: "active_elsewhere", existingOrderId: "order-should-not-exist" }
+    const concurrent = await POST(checkoutRequest({ ...body, checkoutAttemptId: crypto.randomUUID() }))
+    assert.equal(concurrent.status, 409)
+    assert.equal((await concurrent.json()).code, "checkout_already_in_progress")
+    assert.equal(calls.createPendingOrder, 1)
+    assert.equal(calls.stripeFetch, 1)
+    assert.equal(calls.reserveStoreCredit, 1)
+    assert.deepEqual(cleanup, [])
+  })
+}
